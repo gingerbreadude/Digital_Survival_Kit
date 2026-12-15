@@ -1,8 +1,8 @@
 # Photographs and interface screenshots
 
-Draft selection for owner review. All listed JPEGs are metadata-clean copies; original files remain private. These are actual-build photographs or interface screenshots, separate from CAD illustrations. Inclusion in staging is not publication approval or evidence of a validated installation.
+The JPEGs included in this repository are metadata-clean copies; original files remain private. These are actual-build photographs or interface screenshots, separate from CAD illustrations. Their inclusion does not by itself establish a validated installation.
 
-| File | Suggested placement | Proposed caption |
+| File | Suggested placement | Caption |
 | --- | --- | --- |
 | [outdoor-open-kit-wide.jpg](hardware/outdoor-open-kit-wide.jpg) | README overview | Open Survival Kit outdoors, showing display, printed covers, keyboard, and external antenna. |
 | [outdoor-open-kit-antenna.jpg](hardware/outdoor-open-kit-antenna.jpg) | Architecture / portability | Alternate outdoor view with the telescoping antenna and case layout. |
