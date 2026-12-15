@@ -1,10 +1,10 @@
 # Mechanical design and fabrication notes
 
-Based on the builder's account. Native model geometry and export extents have been inspected; physical fit, complete part mapping and printability have not been independently verified. Privacy-prepared geometry-only native copies are included in local staging.
+Based on the builder's account. Native model geometry and export extents have been inspected; physical fit, complete part mapping and printability have not been independently verified. Privacy-prepared geometry-only native copies are included in this repository.
 
 ## Files and reproducibility
 
-The intended design distribution includes Blender `.blend` files and 11 owner-supplied STL exports received for review. See [printable-parts.md](printable-parts.md) for the candidate index and validation status. Export scale, fit, and slicer behavior are not yet validated. Builders may need printer-specific splits and adjustments. This is not an ongoing support commitment.
+The release includes Blender `.blend` files, 11 owner-supplied STL exports and two additional fuse-holder exports. See [printable-parts.md](printable-parts.md) for the parts index and validation status. Export scale, fit, and slicer behavior are not yet validated. Builders may need printer-specific splits and adjustments. This is not an ongoing support commitment.
 
 Some cuts were made in the builder's slicing workflow and are not represented in the Blender files. Splitting parts and preparing joints therefore requires adaptation to the printer's build volume and capabilities. A complete printable-parts index, orientation guide, and dimensional checks are still pending. Do not treat these notes as a complete assembly procedure.
 
