@@ -1,6 +1,6 @@
-# Candidate printable-parts index
+# Printable-parts index
 
-Inventory of 11 owner-supplied STL exports, with two additional fuse-holder exports listed below. Reviewed copies are included in the local release tree. Names are preserved exactly, including original spelling. The builder confirms that the designs were made in millimeters and the STLs are intended to import at 1 unit = 1 mm. Listed extents are X × Y × Z coordinate spans interpreted in millimeters, rounded to two decimals; physical dimensions and fit have not been independently verified. Quantity installed, remaining model-to-export correspondence, orientation, supports, and print validation remain pending.
+Inventory of 11 owner-supplied STL exports, with two additional fuse-holder exports listed below. Reviewed copies are included in this repository. Names are preserved exactly, including original spelling. The builder confirms that the designs were made in millimeters and the STLs are intended to import at 1 unit = 1 mm. Listed extents are X × Y × Z coordinate spans interpreted in millimeters, rounded to two decimals; physical dimensions and fit have not been independently verified. Quantity installed, remaining model-to-export correspondence, orientation, supports, and print validation remain pending.
 
 | Supplied filename | Export extent (mm, intended scale) | Initial mesh check |
 | --- | --- | --- |
@@ -26,8 +26,8 @@ See [mechanical-notes.md](mechanical-notes.md) for the actual build's PLA, TPU s
 
 Two additional exports were generated from the supplied native fuse-holder design using Blender 4.1.1: `Fuse Holder - Cylinder.stl` (approximately 37 × 9.75 × 24 mm native object spans) and `Fuse Holder - Cylinder.002.stl` (approximately 11 × 27.20 × 39 mm native object spans). These retain original object names and are newly exported, not owner-supplied print-tested parts. Installed quantities, roles, placement, slicer behavior and fit remain unverified.
 
-## Local release preparation
+## Included design files
 
-The local staging tree now includes the eleven supplied exports plus the two fuse-holder exports under `hardware/stl/`. Supplied STL headers were replaced with a generic project attribution; all bytes containing triangles are unchanged. No geometry repairs were applied.
+This repository includes the eleven supplied exports plus the two fuse-holder exports under `hardware/stl/`. Supplied STL headers were replaced with a generic project attribution; all bytes containing triangles are unchanged. No geometry repairs were applied.
 
-Five editable native designs are staged under `hardware/cad/`. Geometry-only copies omit original scene/editor state, material setups, images and hidden file-browser paths. Vertex coordinates and face topology were checked against the source; object transform coefficients were checked within 0.0001. These privacy-prepared copies preserve modeling geometry, not the original presentation setup. The unchanged originals remain private.
+Five editable native designs are included under `hardware/cad/`. Geometry-only copies omit original scene/editor state, material setups, images and hidden file-browser paths. Vertex coordinates and face topology were checked against the source; object transform coefficients were checked within 0.0001. These privacy-prepared copies preserve modeling geometry, not the original presentation setup. The unchanged originals remain private.

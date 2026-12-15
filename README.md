@@ -22,6 +22,24 @@ The software has been tested through a fresh USB installation and offline valida
 
 See [software setup](docs/software-setup.md) and [validation status](docs/validation-status.md) for more information.
 
+## Software screenshots
+
+| Dashboard | Video library | Clock and time sources |
+| --- | --- | --- |
+| ![Dashboard home screen](photos/screenshots/dashboard-home.jpg) | ![Offline video-library interface](photos/screenshots/offline-video-library.jpg) | ![Clock and time-source interface](photos/screenshots/clock-and-time-sources.jpg) |
+| Home screen with links to kit services. | Saved-video list with topic and search filters. | Clock, timers, and GNSS/PPS source status at capture time. |
+
+Saved-file playback has been tested; online YouTube downloading has not been validated for this release. See [validation status](docs/validation-status.md) for the test scope and limitations.
+
+## Getting started
+
+- [Parts inventory](inventory/parts-inventory.xlsx)
+- [Printable parts](docs/printable-parts.md)
+- [Mechanical notes](docs/mechanical-notes.md)
+- [Wiring documentation](hardware/wiring/README.md)
+- [Software setup](docs/software-setup.md)
+- [Validation report](docs/validation-status.md)
+
 ## Building the enclosure
 
 I recommend reading the [mechanical notes](docs/mechanical-notes.md) before printing anything or drilling into your case.
