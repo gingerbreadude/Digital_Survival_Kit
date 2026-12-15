@@ -1,0 +1,159 @@
+# Diagram colors identify electrical function, not installed insulation colors.
+metadata:
+  title: Survival Kit - display and USB interfaces
+  author: gingerbreadude
+connectors:
+  DISPLAY:
+    type: Display PCB labelled 10.1 IPS 1024x600
+    pins:
+    - HDMI_IN
+    - USB_5V_TOUCH
+    - SPEAKER_L
+    - SPEAKER_R
+    show_pincount: false
+    ignore_in_bom: true
+    notes: One USB connection supplies display power and touch data. HDMI carries
+      video/audio. OEM speakers connect to the display board.
+  HDMI_CABLE:
+    type: Pi HDMI output
+    pins:
+    - DISPLAY_END
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Pi-to-display HDMI cable; exact Pi socket is not specified.
+  USB_CABLE:
+    type: Pi USB port
+    pins:
+    - DISPLAY_END
+    show_pincount: false
+    ignore_in_bom: true
+    notes: One Pi USB connection carries display power and touch data.
+  SPK_L:
+    type: Speaker at PCB Speaker-L
+    pins:
+    - PAIR
+    show_pincount: false
+    ignore_in_bom: true
+    notes: OEM display-driven speaker. Line represents the complete cable assembly;
+      polarity is not assigned.
+  SPK_R:
+    type: Speaker at PCB Speaker-R
+    pins:
+    - PAIR
+    show_pincount: false
+    ignore_in_bom: true
+    notes: OEM display-driven speaker. Line represents the complete cable assembly;
+      polarity is not assigned.
+  PI_USB:
+    type: Pi USB power/data distribution
+    pins:
+    - USB
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Logical USB port group; exact socket/hub map is not specified.
+  RTL_SDR:
+    type: RTL-SDR
+    pins:
+    - USB
+    show_pincount: false
+    ignore_in_bom: true
+    notes: USB power/data from Pi; no separate DC power feed.
+  KEYBOARD:
+    type: Keyboard receiver
+    pins:
+    - USB
+    show_pincount: false
+    ignore_in_bom: true
+    notes: USB-powered keyboard receiver; no separate DC power feed.
+  BULKHEAD:
+    type: USB bulkhead / downstream WLAN
+    pins:
+    - USB
+    show_pincount: false
+    ignore_in_bom: true
+    notes: USB bulkhead and downstream WLAN adapter powered from Pi USB.
+cables:
+  HDMI:
+    wirecount: 1
+    wirelabels:
+    - HDMI
+    bgcolor_title: '#fff0df'
+    ignore_in_bom: true
+    colors:
+    - OG
+  TOUCH_USB:
+    wirecount: 1
+    wirelabels:
+    - TOUCH_USB
+    bgcolor_title: '#fff0df'
+    ignore_in_bom: true
+    colors:
+    - OG
+  AUDIO_L:
+    wirecount: 1
+    wirelabels:
+    - AUDIO_L
+    bgcolor_title: '#fff0df'
+    ignore_in_bom: true
+    colors:
+    - OG
+  AUDIO_R:
+    wirecount: 1
+    wirelabels:
+    - AUDIO_R
+    bgcolor_title: '#fff0df'
+    ignore_in_bom: true
+    colors:
+    - OG
+  RTL_SDR_USB:
+    wirecount: 1
+    wirelabels:
+    - RTL_SDR_USB
+    bgcolor_title: '#fff0df'
+    ignore_in_bom: true
+    colors:
+    - OG
+  KEYBOARD_USB:
+    wirecount: 1
+    wirelabels:
+    - KEYBOARD_USB
+    bgcolor_title: '#fff0df'
+    ignore_in_bom: true
+    colors:
+    - OG
+  BULKHEAD_USB:
+    wirecount: 1
+    wirelabels:
+    - BULKHEAD_USB
+    bgcolor_title: '#fff0df'
+    ignore_in_bom: true
+    colors:
+    - OG
+connections:
+- - DISPLAY: HDMI_IN
+  - HDMI: 1
+  - HDMI_CABLE: DISPLAY_END
+- - DISPLAY: USB_5V_TOUCH
+  - TOUCH_USB: 1
+  - USB_CABLE: DISPLAY_END
+- - DISPLAY: SPEAKER_L
+  - AUDIO_L: 1
+  - SPK_L: PAIR
+- - DISPLAY: SPEAKER_R
+  - AUDIO_R: 1
+  - SPK_R: PAIR
+- - PI_USB: USB
+  - RTL_SDR_USB: 1
+  - RTL_SDR: USB
+- - PI_USB: USB
+  - KEYBOARD_USB: 1
+  - KEYBOARD: USB
+- - PI_USB: USB
+  - BULKHEAD_USB: 1
+  - BULKHEAD: USB
+tweak:
+  append: 'graph [label="Survival Kit - display and USB interfaces\nRed: positive
+    power | Black: ground/return | Blue: control | Green: UART | Violet: PPS | Orange:
+    interface cable\nColors indicate electrical function, not necessarily installed
+    wire colors. Interface lines represent complete cables.",labelloc=t,fontsize=14,fontname="DejaVu
+    Sans"];'

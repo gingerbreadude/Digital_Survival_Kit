@@ -1,0 +1,14 @@
+[Unit]
+Description=Survival Kit enclosure fans (GPIO17 active HIGH)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/pi-fan-control.sh
+ExecStopPost=/usr/bin/pinctrl set 17 op dh
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

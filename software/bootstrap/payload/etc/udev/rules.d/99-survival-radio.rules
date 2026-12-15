@@ -1,0 +1,2 @@
+# Allow only the kit-admin radio service user access to the RTL2838 receiver.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", RUN+="/usr/bin/setfacl -m u:kit-admin:rw $env{DEVNAME}"

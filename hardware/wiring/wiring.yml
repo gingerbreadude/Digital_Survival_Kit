@@ -1,0 +1,117 @@
+# Diagram colors identify electrical function, not installed insulation colors.
+metadata:
+  title: Survival Kit - GPS and relay control
+  author: gingerbreadude
+connectors:
+  PI_HEADER:
+    type: Pi 5 selected physical header positions
+    pins:
+    - 1
+    - 8
+    - 10
+    - 11
+    - 12
+    - 14
+    show_pincount: false
+    ignore_in_bom: true
+    pinlabels:
+    - 3.3V
+    - BCM14 TX
+    - BCM15 RX
+    - BCM17 relay
+    - BCM18 PPS
+    - GND
+    notes: Pi numbers are physical 40-pin header positions, not BCM GPIO numbers.
+  GNSS:
+    type: GNSS module logical signals
+    pins:
+    - VCC
+    - GND
+    - TX
+    - RX
+    - PPS
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Logical signal names are shown; check the pad order on the specific GNSS
+      breakout.
+  RELAY:
+    type: Relay module input
+    pins:
+    - IN1
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Set trigger jumper to H. GPIO17 HIGH turns fans on; LOW turns fans off.
+cables:
+  PPS:
+    wirecount: 1
+    wirelabels:
+    - PPS
+    bgcolor_title: '#eee3fa'
+    ignore_in_bom: true
+    colors:
+    - VT
+  FAN_CTL:
+    wirecount: 1
+    wirelabels:
+    - FAN_CTL
+    bgcolor_title: '#e0ecff'
+    ignore_in_bom: true
+    colors:
+    - BU
+  GPS_TX:
+    wirecount: 1
+    wirelabels:
+    - GPS_TX
+    bgcolor_title: '#e0f3e5'
+    ignore_in_bom: true
+    colors:
+    - GN
+  GPS_RX:
+    wirecount: 1
+    wirelabels:
+    - GPS_RX
+    bgcolor_title: '#e0f3e5'
+    ignore_in_bom: true
+    colors:
+    - GN
+  GPS_GND:
+    wirecount: 1
+    wirelabels:
+    - GPS_GND
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  GPS_VCC:
+    wirecount: 1
+    wirelabels:
+    - GPS_VCC
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+connections:
+- - PI_HEADER: 12
+  - PPS: 1
+  - GNSS: PPS
+- - PI_HEADER: 11
+  - FAN_CTL: 1
+  - RELAY: IN1
+- - PI_HEADER: 10
+  - GPS_TX: 1
+  - GNSS: TX
+- - PI_HEADER: 8
+  - GPS_RX: 1
+  - GNSS: RX
+- - PI_HEADER: 14
+  - GPS_GND: 1
+  - GNSS: GND
+- - PI_HEADER: 1
+  - GPS_VCC: 1
+  - GNSS: VCC
+tweak:
+  append: 'graph [label="Survival Kit - GPS and relay control\nRed: positive power
+    | Black: ground/return | Blue: control | Green: UART | Violet: PPS | Orange: interface
+    cable\nColors indicate electrical function, not necessarily installed wire colors.
+    Interface lines represent complete cables.",labelloc=t,fontsize=14,fontname="DejaVu
+    Sans"];'

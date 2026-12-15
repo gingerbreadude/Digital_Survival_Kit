@@ -1,0 +1,162 @@
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+
+    server_name survival-kit.home.arpa survival-kit.local survival-kit localhost _;
+
+    root /var/www/survival-kit;
+    index index.html;
+
+    location = /maps/position.json {
+        alias /run/kit-gps/position.json;
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+    }
+
+    location = /clock/status.json {
+        alias /run/kit-clock/status.json;
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+    }
+
+    location = /health/status.json {
+        alias /run/kit-health/status.json;
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+    }
+
+    location /maps/regions/ {
+        alias /var/cache/kit-map-public/regions/;
+        add_header Cache-Control "no-cache";
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location = /manager {
+        return 301 /manager/;
+    }
+
+    location = /manager/maps {
+        return 301 /manager/maps/;
+    }
+
+    location ^~ /manager/maps/ {
+        auth_basic "Survival Kit Administration";
+        auth_basic_user_file /etc/nginx/.kiwix-users;
+        client_max_body_size 32k;
+        proxy_pass http://127.0.0.1:8083/;
+    }
+
+
+    location = /maps/world.pmtiles {
+        root /var/cache/kit-map-public;
+        try_files /world.pmtiles @kit_original_map;
+    }
+
+    location @kit_original_map {
+        try_files $uri =404;
+    }
+
+    location = /manager/ {
+        auth_basic "Survival Kit Administration";
+        auth_basic_user_file /etc/nginx/.kiwix-users;
+        alias /var/www/survival-kit/kit-admin/;
+        index index.html;
+    }
+
+    location = /manager/index.html {
+        auth_basic "Survival Kit Administration";
+        auth_basic_user_file /etc/nginx/.kiwix-users;
+        alias /var/www/survival-kit/kit-admin/index.html;
+    }
+
+    location = /manager/dashboard.js {
+        auth_basic "Survival Kit Administration";
+        auth_basic_user_file /etc/nginx/.kiwix-users;
+        alias /var/www/survival-kit/kit-admin/dashboard.js;
+    }
+
+    location ^~ /kit-admin/ {
+        return 404;
+    }
+
+    location = /manager/library {
+        return 301 /manager/library/;
+    }
+
+    location /manager/library/ {
+        auth_basic "Survival Kit Administration";
+        auth_basic_user_file /etc/nginx/.kiwix-users;
+        client_max_body_size 2k;
+        proxy_pass http://127.0.0.1:8081/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    location = /board { return 301 /board/; }
+
+    location = /board/style.css {
+        root /var/www/survival-kit;
+    }
+
+    location ^~ /board/ {
+        client_max_body_size 8k;
+        proxy_set_header X-Kit-Board-Admin "";
+        proxy_set_header X-Kit-Board-Client $remote_addr;
+        proxy_pass http://unix:/run/kit-board/http.sock;
+    }
+
+    location = /manager/board { return 301 /manager/board/; }
+
+    location ^~ /manager/board/ {
+        auth_basic "Survival Kit Administration";
+        auth_basic_user_file /etc/nginx/.kiwix-users;
+        client_max_body_size 8k;
+        proxy_set_header Authorization "";
+        proxy_set_header X-Kit-Board-Admin 1;
+        proxy_set_header X-Kit-Board-Client $remote_addr;
+        proxy_pass http://unix:/run/kit-board/http.sock;
+    }
+
+    location = /videos { return 301 /videos/; }
+    location = /videos/style.css { root /var/www/survival-kit; }
+    location = /videos/online.js { root /var/www/survival-kit; }
+    location /videos/ {
+        proxy_pass http://127.0.0.1:8084;
+        proxy_set_header X-Kit-Video-Admin "";
+    }
+    location = /manager/videos { return 301 /manager/videos/; }
+    location ^~ /manager/videos/ {
+        auth_basic "Survival Kit Administration";
+        auth_basic_user_file /etc/nginx/.kiwix-users;
+        client_max_body_size 4k;
+        proxy_pass http://127.0.0.1:8084;
+        proxy_set_header X-Kit-Video-Admin 1;
+        proxy_set_header Authorization "";
+    }
+    location ~ ^/video-files/([A-Za-z0-9_-]+)/video\.mp4$ {
+        alias /srv/kit-videos/$1/video.mp4;
+    }
+    location /video-files/ { return 404; }
+
+    location = /manager/downloads { return 301 /manager/downloads/; }
+    location ^~ /manager/downloads/ {
+        auth_basic "Survival Kit Administration";
+        auth_basic_user_file /etc/nginx/.kiwix-users;
+        client_max_body_size 2k;
+        proxy_set_header X-Kit-Downloads-Admin 1;
+        proxy_set_header Authorization "";
+        proxy_pass http://127.0.0.1:8085;
+    }
+
+    location /manager/ {
+        auth_basic "Survival Kit Administration";
+        auth_basic_user_file /etc/nginx/.kiwix-users;
+
+        proxy_pass http://127.0.0.1:8081/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}

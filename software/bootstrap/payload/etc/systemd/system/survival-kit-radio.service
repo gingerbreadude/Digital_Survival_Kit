@@ -1,0 +1,22 @@
+[Unit]
+Description=Survival Kit SDR radio interface
+After=network.target
+
+[Service]
+Type=simple
+User=kit-admin
+WorkingDirectory=/home/kit-admin/sdr-interface
+ExecStart=/usr/bin/python3 /home/kit-admin/sdr-interface/serve.py
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=15
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/kit-admin/sdr-interface/data /home/kit-admin/sdr-interface/recordings
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

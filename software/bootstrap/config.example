@@ -1,0 +1,18 @@
+# Copy to config.local (never publish your filled-in copy).
+KIT_WEB_USER=operator
+# Desktop login account; when empty, use the account invoking sudo.
+KIT_DESKTOP_USER=
+# Disabled for the first software-only boot; verify wiring before enabling.
+KIT_ENABLE_GNSS=0
+# Enable only for the confirmed BCM17 active-HIGH enclosure relay wiring.
+KIT_ENABLE_FANS=0
+# Optional offline AP. Configure using Ethernet or a separate management adapter.
+KIT_ENABLE_HOTSPOT=0
+KIT_HOTSPOT_INTERFACE=wlan0
+KIT_HOTSPOT_SSID=SurvivalKit
+# bg=2.4 GHz for compatibility; a=5 GHz (use channel36) for capable clients.
+KIT_HOTSPOT_BAND=bg
+KIT_HOTSPOT_CHANNEL=6
+# Set to the root filesystem UUID printed by lsblk on the test card.
+# Never use the working NVMe filesystem UUID.
+KIT_EXPECTED_ROOT_UUID=

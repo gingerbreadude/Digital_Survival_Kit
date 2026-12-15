@@ -1,0 +1,14 @@
+[Unit]
+Description=Kiwix Offline Knowledge Library Manager
+After=network.target
+
+[Service]
+Type=simple
+User=kit-admin
+WorkingDirectory=/srv/kiwix
+ExecStart=/usr/bin/python3 /usr/local/bin/kiwix-manager.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

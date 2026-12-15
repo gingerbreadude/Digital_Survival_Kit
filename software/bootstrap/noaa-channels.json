@@ -1,0 +1,15 @@
+[
+  {
+    "id": "0e0abe32dba44e43bbaa0ae7",
+    "name": "NOAA Weather",
+    "settings": {
+      "frequency": 162475000,
+      "mode": "fm",
+      "gain": "auto",
+      "squelch": 0,
+      "ppm": 0,
+      "bandwidth": "default",
+      "audio_rate": "default"
+    }
+  }
+]

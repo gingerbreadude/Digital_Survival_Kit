@@ -1,0 +1,1 @@
+const kitHomeURL = new URL(location.href); kitHomeURL.port = ""; kitHomeURL.pathname = "/"; kitHomeURL.search = ""; kitHomeURL.hash = ""; document.querySelector("#kit-home-link").href = kitHomeURL.href;

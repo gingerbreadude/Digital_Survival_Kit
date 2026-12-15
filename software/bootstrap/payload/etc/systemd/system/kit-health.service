@@ -1,0 +1,15 @@
+[Unit]
+Description=Survival Kit health status
+After=network.target
+
+[Service]
+DynamicUser=yes
+RuntimeDirectory=kit-health
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 /usr/local/lib/kit-gps/health-status.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,365 @@
+# Diagram colors identify electrical function, not installed insulation colors.
+metadata:
+  title: Survival Kit - DC power wiring
+  author: gingerbreadude
+connectors:
+  BAT:
+    type: 12.8V 20Ah LiFePO4
+    pins:
+    - POS
+    - NEG
+    show_pincount: false
+    ignore_in_bom: true
+  F20:
+    type: Installed 20A battery positive inline fuse
+    pins:
+    - A
+    - B
+    show_pincount: false
+    ignore_in_bom: true
+  POS_PIG:
+    type: Positive three-terminal pigtail
+    pins:
+    - BAT
+    - CHARGE
+    - SWITCH
+    show_pincount: false
+    ignore_in_bom: true
+  NEG_PIG:
+    type: Negative three-terminal pigtail
+    pins:
+    - BAT_RETURN
+    - CHARGE
+    - BUS
+    show_pincount: false
+    ignore_in_bom: true
+  F15:
+    type: Installed 15A charge-port positive fuse
+    pins:
+    - A
+    - B
+    show_pincount: false
+    ignore_in_bom: true
+  PORT:
+    type: Anderson charging / output port
+    pins:
+    - POS
+    - NEG
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Positive and negative are logical labels; physical mating-face contact
+      orientation is not shown.
+  SW:
+    type: Main rocker switch
+    pins:
+    - IN
+    - OUT
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Switches positive feed to the 12V bus. Anderson charging remains connected
+      with the switch off.
+  BUS:
+    type: 12V distribution bus
+    pins:
+    - POS
+    - NEG
+    show_pincount: false
+    ignore_in_bom: true
+  F7_5:
+    type: Installed 7.5A buck input fuse
+    pins:
+    - A
+    - B
+    show_pincount: false
+    ignore_in_bom: true
+  BUCK:
+    type: 12V-to-5V step-down converter
+    pins:
+    - IN_POS
+    - IN_NEG
+    - OUT_POS
+    - OUT_NEG
+    show_pincount: false
+    ignore_in_bom: true
+  OUT_FUSE:
+    type: 15A USB outlet inline fuse
+    pins:
+    - A
+    - B
+    show_pincount: false
+    ignore_in_bom: true
+    notes: 15A inline fuse for the USB-C/A charging outlet.
+  OUTLET:
+    type: 100W USB-C/A charging outlet
+    pins:
+    - POS
+    - NEG
+    show_pincount: false
+    ignore_in_bom: true
+  PI:
+    type: Pi 5 - selected physical header pins
+    pins:
+    - 2
+    - 4
+    - 6
+    - 39
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Physical2/4 are the 5V feed; physical6/39 are separate returns to buck
+      output. Physical11 is GPIO17 relay control.
+  SHUNT:
+    type: Battery monitor shunt
+    pins:
+    - BAT_SIDE
+    - LOAD_SIDE
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Between battery negative and the negative pigtail. Battery/load sides are
+      labelled logically.
+  SENSE:
+    type: Battery monitor sense lead
+    pins:
+    - BAT_POS
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Sense lead connects to a pigtail at battery positive. Sense-lead protection
+      is not specified.
+cables:
+  BAT_FUSE:
+    wirecount: 1
+    wirelabels:
+    - BAT_FUSE
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  FUSE_PIG:
+    wirecount: 1
+    wirelabels:
+    - FUSE_PIG
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  CHARGE_FUSE:
+    wirecount: 1
+    wirelabels:
+    - CHARGE_FUSE
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  FUSE_PORT:
+    wirecount: 1
+    wirelabels:
+    - FUSE_PORT
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  PORT_RETURN:
+    wirecount: 1
+    wirelabels:
+    - PORT_RETURN
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  MAIN_IN:
+    wirecount: 1
+    wirelabels:
+    - MAIN_IN
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  MAIN_OUT:
+    wirecount: 1
+    wirelabels:
+    - MAIN_OUT
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  BUS_RETURN:
+    wirecount: 1
+    wirelabels:
+    - BUS_RETURN
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  BUCK_FUSE:
+    wirecount: 1
+    wirelabels:
+    - BUCK_FUSE
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  FUSE_BUCK:
+    wirecount: 1
+    wirelabels:
+    - FUSE_BUCK
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  BUCK_RETURN:
+    wirecount: 1
+    wirelabels:
+    - BUCK_RETURN
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  OUTLET_FUSE:
+    wirecount: 1
+    wirelabels:
+    - OUTLET_FUSE
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  FUSE_OUTLET:
+    wirecount: 1
+    wirelabels:
+    - FUSE_OUTLET
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  OUTLET_RETURN:
+    wirecount: 1
+    wirelabels:
+    - OUTLET_RETURN
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  PI_POS_2:
+    wirecount: 1
+    wirelabels:
+    - PI_POS_2
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  PI_POS_4:
+    wirecount: 1
+    wirelabels:
+    - PI_POS_4
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  PI_NEG_6:
+    wirecount: 1
+    wirelabels:
+    - PI_NEG_6
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  PI_NEG_39:
+    wirecount: 1
+    wirelabels:
+    - PI_NEG_39
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  SENSE_POS:
+    wirecount: 1
+    wirelabels:
+    - SENSE_POS
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  SHUNT_BAT:
+    wirecount: 1
+    wirelabels:
+    - SHUNT_BAT
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  SHUNT_PIG:
+    wirecount: 1
+    wirelabels:
+    - SHUNT_PIG
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+connections:
+- - BAT: POS
+  - BAT_FUSE: 1
+  - F20: A
+- - F20: B
+  - FUSE_PIG: 1
+  - POS_PIG: BAT
+- - POS_PIG: CHARGE
+  - CHARGE_FUSE: 1
+  - F15: A
+- - F15: B
+  - FUSE_PORT: 1
+  - PORT: POS
+- - NEG_PIG: CHARGE
+  - PORT_RETURN: 1
+  - PORT: NEG
+- - POS_PIG: SWITCH
+  - MAIN_IN: 1
+  - SW: IN
+- - SW: OUT
+  - MAIN_OUT: 1
+  - BUS: POS
+- - NEG_PIG: BUS
+  - BUS_RETURN: 1
+  - BUS: NEG
+- - BUS: POS
+  - BUCK_FUSE: 1
+  - F7_5: A
+- - F7_5: B
+  - FUSE_BUCK: 1
+  - BUCK: IN_POS
+- - BUS: NEG
+  - BUCK_RETURN: 1
+  - BUCK: IN_NEG
+- - BUS: POS
+  - OUTLET_FUSE: 1
+  - OUT_FUSE: A
+- - OUT_FUSE: B
+  - FUSE_OUTLET: 1
+  - OUTLET: POS
+- - BUS: NEG
+  - OUTLET_RETURN: 1
+  - OUTLET: NEG
+- - BUCK: OUT_POS
+  - PI_POS_2: 1
+  - PI: 2
+- - BUCK: OUT_POS
+  - PI_POS_4: 1
+  - PI: 4
+- - BUCK: OUT_NEG
+  - PI_NEG_6: 1
+  - PI: 6
+- - BUCK: OUT_NEG
+  - PI_NEG_39: 1
+  - PI: 39
+- - BAT: POS
+  - SENSE_POS: 1
+  - SENSE: BAT_POS
+- - BAT: NEG
+  - SHUNT_BAT: 1
+  - SHUNT: BAT_SIDE
+- - SHUNT: LOAD_SIDE
+  - SHUNT_PIG: 1
+  - NEG_PIG: BAT_RETURN
+tweak:
+  append: 'graph [label="Survival Kit - DC power wiring\nRed: positive power | Black:
+    ground/return | Blue: control | Green: UART | Violet: PPS | Orange: interface
+    cable\nColors indicate electrical function, not necessarily installed wire colors.
+    Interface lines represent complete cables.",labelloc=t,fontsize=14,fontname="DejaVu
+    Sans"];'

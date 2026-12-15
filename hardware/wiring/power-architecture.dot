@@ -1,0 +1,19 @@
+digraph power {
+graph [rankdir=LR,ranksep=0.7,nodesep=0.45,label="Survival Kit - power architecture\nRed: positive power | Black: ground/return | Orange: complete powered interface/board link\nColors indicate electrical function, not necessarily installed wire colors",labelloc=t,fontname="DejaVu Sans"];
+node [shape=box,style=filled,fillcolor="#eeeeee",fontname="DejaVu Sans",fontsize=11];
+edge [fontname="DejaVu Sans",fontsize=10,dir=none,penwidth=2,color="#c62828"];
+batp[label="Battery +"]; batn[label="Battery -"]; f20[label="20A inline fuse"]; pp[label="Positive 3-terminal pigtail"]; np[label="Negative 3-terminal pigtail"];
+f15[label="15A inline fuse"]; port[label="Anderson port\n+ / - logical polarity"]; sw[label="Main rocker\nSwitched bus feed"]; bp[label="12V bus + (switched)"]; bn[label="12V bus -"];
+f75[label="7.5A inline fuse"]; buck[label="12-to-5V buck\nIN + / - ; OUT + / -"]; uf[label="USB outlet inline fuse\n15A",fillcolor="#eeeeee"]; outlet[label="100W USB-C/A outlet"];
+pi[label="Pi 5 header power\n5V: physical2 and4\nGND: physical6 and39"];
+fan[label="5V relay + fan circuit\nReturn shared at buck\nGPIO17 -> IN1; H trigger"];
+usb[label="Pi USB-powered devices\nDisplay power/touch, RTL-SDR\nkeyboard, bulkheads / WLAN\nNo separate DC feeds"];
+nvme[label="NVMe bottom board\nPowered through Pi"];
+shunt[label="Monitor shunt\nBattery negative -> negative pigtail",fillcolor="#eeeeee"]; sense[label="TC147 sense lead\nDirect battery + pigtail\nSense-lead protection TBD",fillcolor="#fff3cd"];
+batp->f20->pp; pp->f15->port[label="+"]; pp->sw->bp;
+batn->shunt->np [color="#222222"]; np->port[label="-",color="#222222"];np->bn [color="#222222"];
+bp->f75->buck[label="input +"]; bn->buck[label="input -",color="#222222"];
+bp->uf->outlet[label="+"];bn->outlet[label="-",color="#222222"];
+buck->pi[label="two 5V positive wires",color="#c62828"];buck->pi[label="two return wires",color="#222222"];buck->fan[label="5V positive",color="#c62828"];buck->fan[label="common return",color="#222222"];
+pi->usb [color="#c56500"]; pi->nvme [color="#c56500"]; batp->sense;
+}

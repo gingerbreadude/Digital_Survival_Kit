@@ -1,0 +1,26 @@
+PMTiles source build used by Survival Kit
+
+This is a project build from the pinned dependency-update branch recorded in
+SOURCE.json, not an official new PMTiles release. The reviewed branch changes
+dependency versions, CI/compiler settings and a compression-length unit test.
+Runtime application Go source is otherwise unchanged by that branch.
+
+Use the exact Go compiler version in SOURCE.json; obtain it from https://go.dev/dl/
+and verify its published SHA-256. From this directory on a build machine:
+
+  GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+    go build -trimpath -buildvcs=false -o pmtiles .
+  go mod verify
+
+Dependencies resolve through the checked-in go.mod/go.sum and Go's module
+checksum verification. Network access is required for missing dependency sources.
+The supplied executable is installed at /usr/local/lib/kit-gps/pmtiles.
+
+Complete pinned upstream source, including tests, is linked in SOURCE.json.
+The bootstrap includes only the runtime source needed to rebuild this executable.
+The dependency license/notice files and exact module source locations are in
+../../LICENSES/pmtiles-dependencies/. Preserve these notices with redistribution.
+Go runtime notices are in ../../LICENSES/Go-LICENSE.txt and Go-PATENTS.txt.
+
+Build and vulnerability-check outcomes are recorded in the project's release
+validation report. A vulnerability scan is a dated check, not a future guarantee.

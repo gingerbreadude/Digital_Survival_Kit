@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Offline Maps &amp; GPS · Survival Kit</title>
+<link rel="stylesheet" href="maplibre.css"><link rel="stylesheet" href="maps-polished.css"><link rel="stylesheet" href="/home-button.css"></head>
+<body><main class="shell">
+<header class="hero"><div><p class="eyebrow"><a href="/" class="kit-home-button">Kit Home</a> / NAVIGATION</p>
+<h1>Offline Maps &amp; GPS</h1><p class="intro">Explore the terrain and find the kit’s live position on your local network.</p></div>
+<span id="status" class="badge" role="status">Waiting for GPS…</span></header>
+<div class="layout"><section class="map-card" aria-label="Navigation map">
+<div class="toolbar"><strong id="coverage-title">Offline map</strong><button class="primary" id="locate" disabled>Center on kit</button></div>
+<div id="map" aria-label="Offline map"></div></section>
+<aside class="side" aria-label="Map and receiver controls">
+<details class="panel" open><summary>Map layers</summary><div id="field-layers"></div></details>
+<details class="panel"><summary>Satellite receiver</summary>
+<p id="fix-source" role="status"></p><p class="muted">The receiver combines enabled constellations into one kit position. This filter changes the satellite display.</p><p><a href="/manager/maps/#receiver-settings">Change receiver mode (admin)</a></p><div id="satellite-detail"></div><p id="field-utc">Receiver UTC unavailable</p>
+<label>Filter satellite display <select id="field-constellation"><option value="all">All</option></select></label>
+<p id="field-satellites" aria-live="polite"></p>
+<a href="/clock/">Open Clock Sources →</a><div hidden><output id="field-stopwatch"></output><button id="field-toggle">Start</button><button id="field-reset">Reset</button></div>
+</details><details class="panel" id="waypoint-tools"><summary>Waypoints &amp; GPX</summary>
+<p class="muted">Waypoints are saved in this browser.</p>
+<button id="waypoint-add">Add on map</button> <button id="waypoint-gps">Mark kit position</button>
+<ul id="waypoint-list"></ul><button id="waypoint-export">Export GPX</button>
+<p><label>Import GPX <input id="waypoint-import" type="file" accept=".gpx,application/gpx+xml" style="max-width:100%"></label></p>
+<p id="waypoint-message" role="status"></p><a href="/topo/">Open printable USGS topo sheets →</a></details></aside></div>
+<footer class="foot">Map layers are stored on the kit. Choose an installed local area from the map selector. <a href="/manager/maps/">Map administration</a></footer>
+</main>
+<script src="maplibre.js"></script><script src="pmtiles.js"></script>
+<script src="region-bootstrap.js"></script></body></html>

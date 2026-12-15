@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+# Chrony's RuntimeDirectory exists before ExecStartPre and is writable by _chrony.
+# Only reference hardware present in this boot; a fresh install needs a reboot
+# before its newly configured UART/PPS overlays create the devices.
+target=/run/chrony/kit-gnss.conf
+{
+    printf '%s\n' '# Generated for the devices available at chrony startup.'
+    if [[ -c /dev/ttyAMA0 ]]; then
+        printf '%s\n' 'refclock SOCK /run/chrony.clk.ttyAMA0.sock refid GNSS precision 0.1 delay 1.0'
+        if [[ -c /dev/gps-pps ]]; then
+            printf '%s\n' 'refclock PPS /dev/gps-pps lock GNSS refid PPS poll 3'
+        fi
+    fi
+} > "$target.tmp"
+mv -f -- "$target.tmp" "$target"

@@ -1,0 +1,148 @@
+# Diagram colors identify electrical function, not installed insulation colors.
+metadata:
+  title: Survival Kit - touch control channel (repeat five times)
+  author: gingerbreadude
+connectors:
+  SCREEN:
+    type: Display control board
+    pins:
+    - 5V_TAP
+    - GND_TAP
+    - BUTTON_SIGNAL
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Repeat independently for POWER, MENU, UP, DOWN and EXIT. Use the corresponding
+      button signal pad for each channel.
+  TOUCH:
+    type: TTP223 one of five
+    pins:
+    - VCC
+    - GND
+    - IO
+    show_pincount: false
+    ignore_in_bom: true
+    notes: TTP223 capacitive touch module; logical terminals shown.
+  RG:
+    type: Series resistor 1 kohm
+    pins:
+    - A
+    - B
+    show_pincount: false
+    ignore_in_bom: true
+    notes: 1k ohm series resistor between touch output and MOSFET gate.
+  Q:
+    type: 2N7000 logical terminals
+    pins:
+    - G
+    - S
+    - D
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Logical G/S/D terminals are shown, not TO-92 package leg order. Check the
+      exact part pinout.
+  RPD:
+    type: Pulldown resistor 100 kohm
+    pins:
+    - A
+    - B
+    show_pincount: false
+    ignore_in_bom: true
+    notes: 100k ohm pulldown between MOSFET gate and common ground.
+cables:
+  TOUCH_5V:
+    wirecount: 1
+    wirelabels:
+    - TOUCH_5V
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  TOUCH_GND:
+    wirecount: 1
+    wirelabels:
+    - TOUCH_GND
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  IO_SERIES:
+    wirecount: 1
+    wirelabels:
+    - IO_SERIES
+    bgcolor_title: '#e0ecff'
+    ignore_in_bom: true
+    colors:
+    - BU
+  GATE_SERIES:
+    wirecount: 1
+    wirelabels:
+    - GATE_SERIES
+    bgcolor_title: '#e0ecff'
+    ignore_in_bom: true
+    colors:
+    - BU
+  GATE_PULLDOWN:
+    wirecount: 1
+    wirelabels:
+    - GATE_PULLDOWN
+    bgcolor_title: '#e0ecff'
+    ignore_in_bom: true
+    colors:
+    - BU
+  PULLDOWN_RETURN:
+    wirecount: 1
+    wirelabels:
+    - PULLDOWN_RETURN
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  SOURCE_RETURN:
+    wirecount: 1
+    wirelabels:
+    - SOURCE_RETURN
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  BUTTON_DRAIN:
+    wirecount: 1
+    wirelabels:
+    - BUTTON_DRAIN
+    bgcolor_title: '#e0ecff'
+    ignore_in_bom: true
+    notes: Drain connects only to the corresponding button signal; do not permanently
+      connect it to ground.
+    colors:
+    - BU
+connections:
+- - SCREEN: 5V_TAP
+  - TOUCH_5V: 1
+  - TOUCH: VCC
+- - SCREEN: GND_TAP
+  - TOUCH_GND: 1
+  - TOUCH: GND
+- - TOUCH: IO
+  - IO_SERIES: 1
+  - RG: A
+- - RG: B
+  - GATE_SERIES: 1
+  - Q: G
+- - Q: G
+  - GATE_PULLDOWN: 1
+  - RPD: A
+- - RPD: B
+  - PULLDOWN_RETURN: 1
+  - SCREEN: GND_TAP
+- - Q: S
+  - SOURCE_RETURN: 1
+  - SCREEN: GND_TAP
+- - Q: D
+  - BUTTON_DRAIN: 1
+  - SCREEN: BUTTON_SIGNAL
+tweak:
+  append: 'graph [label="Survival Kit - touch control channel (repeat five times)\nRed:
+    positive power | Black: ground/return | Blue: control | Green: UART | Violet:
+    PPS | Orange: interface cable\nColors indicate electrical function, not necessarily
+    installed wire colors. Interface lines represent complete cables.",labelloc=t,fontsize=14,fontname="DejaVu
+    Sans"];'

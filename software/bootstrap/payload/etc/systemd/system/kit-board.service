@@ -1,0 +1,20 @@
+[Unit]
+Description=Survival Kit offline message board
+After=local-fs.target
+
+[Service]
+User=kit-board
+Group=www-data
+StateDirectory=kit-board
+StateDirectoryMode=0700
+RuntimeDirectory=kit-board
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStart=/usr/bin/python3 /usr/local/lib/kit-gps/kit-board.py
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

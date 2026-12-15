@@ -1,0 +1,17 @@
+digraph schematic {
+graph [rankdir=LR,ranksep=1.0,nodesep=0.7,pad=0.25,splines=polyline,label="Survival Kit - enclosure fans\nRed: positive | Black: return | Blue: control | Green: UART | Violet: PPS | Orange: interfaces\nColors indicate function, not necessarily installed insulation colors.",labelloc=t,fontname="DejaVu Sans"];
+node [shape=plain,fontname="DejaVu Sans"];
+edge [fontname="DejaVu Sans",fontsize=10,dir=none];
+SUPPLY [label=<<TABLE BORDER="1" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6"><TR><TD COLSPAN="2" BGCOLOR="#eeeeee"><B>SUPPLY</B><BR/>Shared 5V fan/relay rail</TD></TR><TR><TD PORT="p0" COLSPAN="2">PLUS</TD></TR><TR><TD PORT="p1" COLSPAN="2">RETURN</TD></TR></TABLE>>];
+RELAY [label=<<TABLE BORDER="1" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6"><TR><TD COLSPAN="2" BGCOLOR="#eeeeee"><B>RELAY</B><BR/>5V relay module</TD></TR><TR><TD PORT="p0" COLSPAN="2">DC+</TD></TR><TR><TD PORT="p1" COLSPAN="2">DC-</TD></TR><TR><TD PORT="p2" COLSPAN="2">IN1</TD></TR><TR><TD PORT="p3" COLSPAN="2">COM</TD></TR><TR><TD PORT="p4" COLSPAN="2">NO</TD></TR><TR><TD PORT="p5" COLSPAN="2">NC</TD></TR></TABLE>>];
+FANS [label=<<TABLE BORDER="1" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6"><TR><TD COLSPAN="2" BGCOLOR="#eeeeee"><B>FANS</B><BR/>Enclosure fan group</TD></TR><TR><TD PORT="p0" COLSPAN="2">PLUS</TD></TR><TR><TD PORT="p1" COLSPAN="2">MINUS</TD></TR></TABLE>>];
+PI [label=<<TABLE BORDER="1" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6"><TR><TD COLSPAN="2" BGCOLOR="#eeeeee"><B>PI</B><BR/>Pi 5 - selected physical header<BR/>pins</TD></TR><TR><TD PORT="p0" COLSPAN="2">6</TD></TR><TR><TD PORT="p1" COLSPAN="2">11</TD></TR><TR><TD PORT="p2" COLSPAN="2">39</TD></TR></TABLE>>];
+SUPPLY:p0 -> RELAY:p0 [label="RELAY_PWR",color="#c62828",fontcolor="#c62828",style=solid];
+SUPPLY:p1 -> RELAY:p1 [label="RELAY_RETURN",color="#222222",fontcolor="#222222",style=solid];
+SUPPLY:p0 -> RELAY:p3 [label="CONTACT_FEED",color="#c62828",fontcolor="#c62828",style=solid];
+RELAY:p4 -> FANS:p0 [label="FAN_SWITCHED",color="#c62828",fontcolor="#c62828",style=solid];
+SUPPLY:p1 -> FANS:p1 [label="FAN_RETURN",color="#222222",fontcolor="#222222",style=solid];
+PI:p1 -> RELAY:p2 [label="FAN_CTL",color="#1565c0",fontcolor="#1565c0",style=solid];
+PI:p0 -> SUPPLY:p1 [label="PI_RETURN_6",color="#222222",fontcolor="#222222",style=solid];
+PI:p2 -> SUPPLY:p1 [label="PI_RETURN_39",color="#222222",fontcolor="#222222",style=solid];
+}

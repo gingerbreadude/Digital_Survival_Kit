@@ -1,0 +1,44 @@
+# Release candidate validation
+
+Status as of **2026-12-10**: software installation and offline validation completed for this builder preview. The tested distribution source is frozen review version 14. Post-validation edits update documentation and checksum manifests only; installer and application code match the tested version. The checksummed bootstrap is under `software/bootstrap/`.
+
+## Completed local checks
+
+- Python syntax and receiver-input validation passed. The simulated media guard accepts the matching USB fixture and rejects NVMe root, incorrect UUID, NVMe mounts/swap, and unsupported mapped roots. Installer shell syntax, internal checksums and missing-confirmation refusal passed.
+- MapLibre GL JS/CSS match upstream 4.7.1 artifacts exactly. PMTiles browser code matches npm 3.2.1; its package integrity was verified. Required upstream and bundled-library notices are retained.
+- The legacy PMTiles executable was replaced with a project build of the pinned dependency-update branch identified in `vendor/go-pmtiles/SOURCE.json`. This is not an official new upstream release. Go 1.27.4 was obtained with published checksum verification. Upstream package tests and Go module verification passed. Source and ARM64-binary scans reported zero reachable vulnerabilities; source scanning still reported uncalled imported/module advisories. These are dated checks, not a security guarantee.
+- License/notice files and exact source locations were collected for all 101 selected runtime Go modules. Modified rtl-sdr source retains GPL-2.0-or-later notices and rebuild instructions; original project licensing does not replace those terms.
+- Five ambiguous font ranges were replaced with pinned, licensed Noto Sans Regular glyphs. This is limited character coverage.
+- Five native CAD files were rebuilt as editable geometry-only copies, removing unrelated scene/editor data and hidden file paths. Vertex coordinates and face topology were compared to the originals; object transform coefficients were checked within 0.0001. The originals remain unchanged outside the release tree.
+- Eleven supplied STL triangle payloads are unchanged; identifying/free-form headers were replaced with generic attribution. Two additional fuse-holder objects were exported from the native design. No automatic mesh repair or physical print validation was performed.
+- The inventory workbook's package relationships and metadata were inspected. Sheet content and formulas were preserved. No macro/embedded active content, external file relationships or tested private-identity markers were found. Historical cost allowances remain unverified planning estimates.
+- Selected photographs had metadata and trailing image data stripped and were visually reviewed. Held photographs, private reports, credentials, personal map data and runtime catalogs are excluded.
+
+## Hardware evidence and remaining scope
+
+The preceding corrected USB installation passed service/application checks and exercised GNSS/PPS, the compatible radio receiver, fan relay behavior, hotspot DNS and desktop homepage startup. The corrected state involved retries after installer fixes; it was not an uninterrupted clean install of the final candidate.
+
+Version 12 regression checks passed on that USB system before and after a normal reboot: all 42 application/authentication checks, the basic service checks, and actual browser video playback and map rendering. Browser external-request blocking was explicitly tested. The pre-reboot playback decoded 51 frames; the map rendered 53 features and made three partial-content requests. A separate command-line test extracted and verified a subset of the public Florence sample over HTTPS. These checks use a small sample map and generated four-second video, with software WebGL and muted audio; no screenshots or live position values were captured in their reports.
+
+Those earlier regression checks are separate from the final fresh-install evidence below.
+
+## Final fresh install and offline boot â€” 2026-12-10
+
+The verified official base OS image was written to the approved Lexar USB drive and all 5,821,693,952 image bytes were read back with the expected SHA-256. No operational settings or personal datasets were restored. Frozen v14's archive and internal checksums passed before installation. The installer completed once, exit 0, without candidate edits or stage retries. Its completion marker was present and its progress marker removed. All 42 application/authentication checks passed before reboot.
+
+The owner then booted with Ethernet physically unplugged. The one-time test recorded no IPv4 or IPv6 default routes, local hotspot/DNS and HTTP availability, GPS fix/PPS operation, saved sample-map/video availability, USB root, and read-only unmounted NVMe. Actual browser map rendering and generated-video decoding also passed during the offline boot, with external-request blocking explicitly tested. These use a small Florence sample and a four-second generated clip; they do not validate a full encyclopedia, worldwide map, physical audio output or arbitrary codecs.
+
+The original offline harness reported **34 of 35 checks passed**. Its sole failed assertion concerned the fan service. Investigation found that the temporary oneshot test held the boot target that the fan service is ordered after. The fan started at 217.4 seconds while Ethernet remained unplugged; Ethernet carrier returned at 565.1 seconds. This independently confirms fan-service startup during the offline interval. The original failed harness result is retained rather than rewritten as a clean 35/35 pass.
+
+After removing the temporary test service and progress page, a normal reboot started the fan service at 21.8 seconds. All basic service checks and all 42 application/authentication checks passed again; the desktop homepage app was running. Root and boot remained on USB throughout, and NVMe stayed read-only and unmounted. The test-ordering anomaly required no product-source change, reinstall or additional media wipe.
+
+Private evidence retains installer output, original harness results, browser results, service checks, ordering timestamps and installed package versions. No credentials, owner position values or private reports are included in the release package.
+
+Physical dimensions and fit, exact-export printability, fastener/insert choices, electrical reproduction details, extended thermal/endurance behavior, worldwide map coverage, arbitrary video codecs and online YouTube downloading are not established by these checks. The enclosure has no demonstrated ingress-protection rating. These limitations should remain visible with a builder-oriented release.
+
+
+## Wiring and repository package — 2026-12-14
+
+Six wiring diagrams and editable sources were added after the builder reviewed the prototype connections: GPS/PPS and relay control, shared5V fan return, touch controls, DC positive/negative paths and inline fuse ratings, and display/USB interfaces. Included topology uses a battery-negative shunt,15A charging-port fuse,20A battery-positive fuse,7.5A buck-input fuse,15A USB-C/A outlet fuse and no resettable breaker. Diagram colors identify function rather than installed insulation colors.
+
+These additions document the build; they do not constitute independent electrical certification or fill unspecified wire gauges, connector/pad orientation or protection details. The installer and application bytes remain identical to the2026-12-10 software-validated release. Repository integrity checks verify manifests, source syntax, diagram XML and local Markdown links without repeating hardware tests.

@@ -1,0 +1,18 @@
+digraph schematic {
+graph [rankdir=LR,ranksep=1.0,nodesep=0.7,pad=0.25,splines=polyline,label="Survival Kit - touch control channel (repeat five times)\nRed: positive | Black: return | Blue: control | Green: UART | Violet: PPS | Orange: interfaces\nColors indicate function, not necessarily installed insulation colors.",labelloc=t,fontname="DejaVu Sans"];
+node [shape=plain,fontname="DejaVu Sans"];
+edge [fontname="DejaVu Sans",fontsize=10,dir=none];
+SCREEN [label=<<TABLE BORDER="1" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6"><TR><TD COLSPAN="2" BGCOLOR="#eeeeee"><B>SCREEN</B><BR/>Display control board</TD></TR><TR><TD PORT="p0" COLSPAN="2">5V_TAP</TD></TR><TR><TD PORT="p1" COLSPAN="2">GND_TAP</TD></TR><TR><TD PORT="p2" COLSPAN="2">BUTTON_SIGNAL</TD></TR></TABLE>>];
+TOUCH [label=<<TABLE BORDER="1" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6"><TR><TD COLSPAN="2" BGCOLOR="#eeeeee"><B>TOUCH</B><BR/>TTP223 one of five</TD></TR><TR><TD PORT="p0" COLSPAN="2">VCC</TD></TR><TR><TD PORT="p1" COLSPAN="2">GND</TD></TR><TR><TD PORT="p2" COLSPAN="2">IO</TD></TR></TABLE>>];
+RG [label=<<TABLE BORDER="1" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6"><TR><TD COLSPAN="2" BGCOLOR="#eeeeee"><B>RG</B><BR/>Series resistor 1 kohm</TD></TR><TR><TD PORT="p0" COLSPAN="2">A</TD></TR><TR><TD PORT="p1" COLSPAN="2">B</TD></TR></TABLE>>];
+Q [label=<<TABLE BORDER="1" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6"><TR><TD COLSPAN="2" BGCOLOR="#eeeeee"><B>Q</B><BR/>2N7000 logical terminals</TD></TR><TR><TD PORT="p0" COLSPAN="2">G</TD></TR><TR><TD PORT="p1" COLSPAN="2">S</TD></TR><TR><TD PORT="p2" COLSPAN="2">D</TD></TR></TABLE>>];
+RPD [label=<<TABLE BORDER="1" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6"><TR><TD COLSPAN="2" BGCOLOR="#eeeeee"><B>RPD</B><BR/>Pulldown resistor 100 kohm</TD></TR><TR><TD PORT="p0" COLSPAN="2">A</TD></TR><TR><TD PORT="p1" COLSPAN="2">B</TD></TR></TABLE>>];
+SCREEN:p0 -> TOUCH:p0 [label="TOUCH_5V",color="#c62828",fontcolor="#c62828",style=solid];
+SCREEN:p1 -> TOUCH:p1 [label="TOUCH_GND",color="#222222",fontcolor="#222222",style=solid];
+TOUCH:p2 -> RG:p0 [label="IO_SERIES",color="#1565c0",fontcolor="#1565c0",style=solid];
+RG:p1 -> Q:p0 [label="GATE_SERIES",color="#1565c0",fontcolor="#1565c0",style=solid];
+Q:p0 -> RPD:p0 [label="GATE_PULLDOWN",color="#1565c0",fontcolor="#1565c0",style=solid];
+RPD:p1 -> SCREEN:p1 [label="PULLDOWN_RETURN",color="#222222",fontcolor="#222222",style=solid,constraint=false];
+Q:p1 -> SCREEN:p1 [label="SOURCE_RETURN",color="#222222",fontcolor="#222222",style=solid,constraint=false];
+Q:p2 -> SCREEN:p2 [label="BUTTON_DRAIN",color="#1565c0",fontcolor="#1565c0",style=solid,constraint=false];
+}

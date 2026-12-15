@@ -1,0 +1,142 @@
+# Diagram colors identify electrical function, not installed insulation colors.
+metadata:
+  title: Survival Kit - enclosure fans
+  author: gingerbreadude
+connectors:
+  SUPPLY:
+    type: Shared 5V fan/relay rail
+    pins:
+    - PLUS
+    - RETURN
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Shared 5V buck output. Pi, relay and fan returns meet at the supply; no
+      separate Pi-to-relay ground jumper.
+  RELAY:
+    type: 5V relay module
+    pins:
+    - DC+
+    - DC-
+    - IN1
+    - COM
+    - 'NO'
+    - NC
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Set trigger jumper to H. GPIO17 HIGH turns fans on; LOW turns fans off.
+  FANS:
+    type: Enclosure fan group
+    pins:
+    - PLUS
+    - MINUS
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Fans share the switched 5V branch. Separate from the Pi CPU cooler.
+  PI:
+    type: Pi 5 - selected physical header pins
+    pins:
+    - 6
+    - 11
+    - 39
+    show_pincount: false
+    ignore_in_bom: true
+    notes: Physical2/4 are the 5V feed; physical6/39 are separate returns to buck
+      output. Physical11 is GPIO17 relay control.
+cables:
+  RELAY_PWR:
+    wirecount: 1
+    wirelabels:
+    - RELAY_PWR
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  RELAY_RETURN:
+    wirecount: 1
+    wirelabels:
+    - RELAY_RETURN
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  CONTACT_FEED:
+    wirecount: 1
+    wirelabels:
+    - CONTACT_FEED
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  FAN_SWITCHED:
+    wirecount: 1
+    wirelabels:
+    - FAN_SWITCHED
+    bgcolor_title: '#ffe5e5'
+    ignore_in_bom: true
+    colors:
+    - RD
+  FAN_RETURN:
+    wirecount: 1
+    wirelabels:
+    - FAN_RETURN
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    colors:
+    - BK
+  FAN_CTL:
+    wirecount: 1
+    wirelabels:
+    - FAN_CTL
+    bgcolor_title: '#e0ecff'
+    ignore_in_bom: true
+    colors:
+    - BU
+  PI_RETURN_6:
+    wirecount: 1
+    wirelabels:
+    - PI_RETURN_6
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    notes: Returns directly to supply common, not to relay DC-.
+    colors:
+    - BK
+  PI_RETURN_39:
+    wirecount: 1
+    wirelabels:
+    - PI_RETURN_39
+    bgcolor_title: '#eeeeee'
+    ignore_in_bom: true
+    notes: Returns directly to supply common, not to relay DC-.
+    colors:
+    - BK
+connections:
+- - SUPPLY: PLUS
+  - RELAY_PWR: 1
+  - RELAY: DC+
+- - SUPPLY: RETURN
+  - RELAY_RETURN: 1
+  - RELAY: DC-
+- - SUPPLY: PLUS
+  - CONTACT_FEED: 1
+  - RELAY: COM
+- - RELAY: 'NO'
+  - FAN_SWITCHED: 1
+  - FANS: PLUS
+- - SUPPLY: RETURN
+  - FAN_RETURN: 1
+  - FANS: MINUS
+- - PI: 11
+  - FAN_CTL: 1
+  - RELAY: IN1
+- - PI: 6
+  - PI_RETURN_6: 1
+  - SUPPLY: RETURN
+- - PI: 39
+  - PI_RETURN_39: 1
+  - SUPPLY: RETURN
+tweak:
+  append: 'graph [label="Survival Kit - enclosure fans\nRed: positive power | Black:
+    ground/return | Blue: control | Green: UART | Violet: PPS | Orange: interface
+    cable\nColors indicate electrical function, not necessarily installed wire colors.
+    Interface lines represent complete cables.",labelloc=t,fontsize=14,fontname="DejaVu
+    Sans"];'

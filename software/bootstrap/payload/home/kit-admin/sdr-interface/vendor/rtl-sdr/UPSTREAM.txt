@@ -1,0 +1,7 @@
+https://github.com/osmocom/rtl-sdr
+Commit: 797f8143266d983c56d8f35d2d442527529dd8a5
+Modification: optional nonblocking Survival Kit IQ tap, after frequency rotation.
+Kit derivative distributed by gingerbreadude; release review date 2026-12-06.
+The modified receiver remains GPL-2.0-or-later, with its upstream notices intact.
+See COPYING and source headers. Build command: scripts/20-payload.sh in the
+bootstrap source archive (rtl_fm.c plus src/convenience/convenience.c).

@@ -1,0 +1,2 @@
+#!/bin/sh
+printf "%s\n" "Guest Wi-Fi QR generation is excluded from this review build; configure it privately."

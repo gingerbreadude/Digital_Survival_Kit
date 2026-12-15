@@ -1,0 +1,60 @@
+Third-party components — Survival Kit
+
+Original project code is Copyright 2026 gingerbreadude and MIT licensed, except
+for separately licensed third-party code and derivatives identified here.
+Do not remove upstream copyright notices embedded in source files.
+
+MapLibre GL JS and CSS 4.7.1
+https://github.com/maplibre/maplibre-gl-js/tree/v4.7.1
+Both browser artifacts match the published 4.7.1 distribution byte for byte.
+Complete upstream notices, including bundled component notices:
+LICENSES/MapLibre-GL-JS-4.7.1.txt
+
+PMTiles browser library 3.2.1
+https://www.npmjs.com/package/pmtiles/v/3.2.1
+Bundled maps/pmtiles.js matches package/dist/pmtiles.js from the npm artifact.
+BSD-3-Clause reference implementation; see LICENSES/PMTiles-JavaScript.txt.
+Its bundled fflate implementation is MIT licensed; see LICENSES/fflate.txt.
+The PMTiles format license does not grant rights to arbitrary map datasets.
+
+Noto Sans Regular glyphs
+Pinned source: maplibre/demotiles commit
+601ae60796ceceda2cbd2ed3d2ea92d17a84be4b, font/Noto Sans Regular.
+https://github.com/maplibre/demotiles/tree/601ae60796ceceda2cbd2ed3d2ea92d17a84be4b/font
+Five glyph ranges are included; this is not complete Unicode coverage.
+Font copyright and SIL Open Font License: LICENSES/Noto-Sans-Regular.txt.
+These replace the unverified glyphs inherited from the original archive.
+
+Modified rtl-sdr receiver
+payload/home/kit-admin/sdr-interface/vendor/rtl-sdr contains the modified source,
+upstream notices and GPL-2.0-or-later terms. The installer builds the receiver
+from rtl_fm.c and convenience.c; the exact compiler command is in
+scripts/20-payload.sh. The Kit adds an optional nonblocking IQ tap after frequency
+rotation. This is a derivative of third-party code and is not relicensed as MIT.
+Its upstream commit and modification description are in vendor/rtl-sdr/UPSTREAM.txt.
+The compatible driver is independently built from the pinned upstream commit in
+the installer; preserve its applicable notices when redistributing a built driver.
+
+PMTiles command-line tool
+Project build from planet-velo/go-pmtiles commit
+fb0d3b944f93acfe5a81b00b828c3c58d197a438, the pinned source of upstream
+pull request 294, built with Go 1.27.4 for Linux ARM64. This is an unmerged
+dependency-update branch, not an official new upstream release. The legacy
+executable is replaced. Runtime source and rebuild instructions are in
+vendor/go-pmtiles; BSD-3-Clause project terms are in its LICENSE. Exact dependency
+sources and required notices are in LICENSES/pmtiles-dependencies. Go runtime
+notices are included separately. This build's upstream tests, module checks and
+reachable-vulnerability scans passed on 2026-12-09; uncalled dependency advisories
+remain reported. Scans do not guarantee absence of future or unknown issues.
+
+Operating-system and Python dependencies
+The installer obtains packages from their package managers. They retain their
+own licenses; the project's MIT grant does not cover them. Installed versions
+are recorded locally by the installer. Installation requires internet access;
+content and application use can operate offline after provisioning.
+
+Map data, encyclopedia archives, videos, broadcast content and downloads
+No personal datasets are included. Obtain content separately under its own terms.
+OpenStreetMap-based data requires appropriate OpenStreetMap attribution and
+applicable dataset-license compliance. Fonts and software notices do not license
+the datasets. Third-party logos and screen content retain their respective rights.

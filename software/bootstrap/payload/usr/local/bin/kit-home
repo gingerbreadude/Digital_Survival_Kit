@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+# A separate profile keeps kit sessions separate from personal browser sessions.
+for attempt in {1..60}; do
+    if curl --fail --silent --max-time 2 http://127.0.0.1/ >/dev/null; then
+        exec chromium --user-data-dir="$HOME/.local/share/survival-kit-browser" \
+            --no-first-run --start-maximized --app=http://127.0.0.1/
+    fi
+    sleep 1
+done
+printf '%s\n' 'Kit homepage did not become ready within the startup window.' >&2
+exit 1

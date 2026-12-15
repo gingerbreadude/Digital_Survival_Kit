@@ -1,0 +1,19 @@
+[Unit]
+Description=Survival Kit map update manager
+After=network.target gpsd.service
+Wants=gpsd.service
+
+[Service]
+User=kit-map-admin
+Group=kit-map-admin
+SupplementaryGroups=dialout
+ProtectSystem=strict
+ReadWritePaths=/var/cache/kit-map-public
+StateDirectory=kit-map-admin
+ExecStartPre=-/usr/bin/python3 /usr/local/lib/kit-gps/gnss_control.py
+ExecStart=/usr/bin/python3 /usr/local/lib/kit-gps/map-admin.py
+Restart=on-failure
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

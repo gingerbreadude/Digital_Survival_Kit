@@ -1,0 +1,16 @@
+{
+  "upstream": "https://github.com/protomaps/go-pmtiles",
+  "release_base": "v1.31.2",
+  "patched_source_repository": "https://github.com/planet-velo/go-pmtiles",
+  "patched_source_commit": "fb0d3b944f93acfe5a81b00b828c3c58d197a438",
+  "patch_review": "https://github.com/protomaps/go-pmtiles/pull/294",
+  "patch_status": "Unmerged upstream pull-request source, pinned by commit; not an official upstream release. Dependency and test updates only.",
+  "compiler": "go1.27.4",
+  "target": "linux/arm64",
+  "cgo_enabled": false,
+  "source_contents": "Runtime Go source, go.mod, go.sum and LICENSE. Test fixtures and upstream presentation files excluded. Full original source is available at the pinned repository commit.",
+  "module_notices": "LICENSES/pmtiles-dependencies/module-sources.json",
+  "binary_sha256": "df947837bbd0cfcab29f6cf208ce6aba40c1088428c893d87ec08c93976a51c1",
+  "validation_date": "2026-12-09",
+  "reachable_vulnerability_findings": 0
+}

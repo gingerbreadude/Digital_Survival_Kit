@@ -1,0 +1,2 @@
+document.getElementById('youtube-search').addEventListener('submit',()=>{document.getElementById('search-message').textContent='Searching YouTube… this can take up to 45 seconds.';const button=document.querySelector('#youtube-search button');button.disabled=true;button.textContent='Searching…';});
+window.addEventListener('pageshow',()=>{const button=document.querySelector('#youtube-search button');button.disabled=false;button.textContent='Search';});

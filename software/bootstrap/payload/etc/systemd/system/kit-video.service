@@ -1,0 +1,22 @@
+[Unit]
+Description=Survival Kit offline video library
+After=network.target
+
+[Service]
+User=kit-video
+Group=kit-video
+StateDirectory=kit-video
+StateDirectoryMode=0700
+UMask=0022
+ExecStart=/opt/kit-video/bin/python /usr/local/lib/kit-gps/kit-video.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/kit-videos
+Environment=DENO_DIR=/var/lib/kit-video/deno-cache
+Environment=HOME=/var/lib/kit-video
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,32 @@
+Survival Kit â€” licensing scope
+Public attribution: gingerbreadude
+Copyright 2026 gingerbreadude, for original contributions where applicable.
+
+Original project software: MIT (LICENSES/MIT.txt).
+Original CAD designs and their design exports: CERN-OHL-P-2.0
+(LICENSES/CERN-OHL-P-2.0.txt). Retain applicable notices when conveying source
+or products; include modification notices where required by that license.
+Original project documentation and owner-taken photographs: CC-BY-4.0
+(LICENSES/CC-BY-4.0.txt), credited to gingerbreadude.
+Attribution should identify Survival Kit and gingerbreadude, retain the relevant
+license notice/link, and identify modifications as required by the applicable terms.
+
+These are permissive choices allowing commercial reuse under their terms.
+The complete license texts govern. No endorsement by gingerbreadude is implied.
+
+Third-party software, fonts, datasets, images, logos and other third-party material
+are excluded from these original-work grants. Their notices and license terms
+continue to apply. Modified third-party code retains its applicable obligations.
+
+Third-party software inventory and notices are in
+software/bootstrap/THIRD_PARTY_NOTICES.txt and software/bootstrap/LICENSES/.
+The owner confirmed authorship of the supplied photographs. This grant covers
+their original photographic contributions, not third-party content visible within
+photographs or screenshots.
+Only explicitly identified original material falls within the grants above.
+
+Wiring documentation: hardware/wiring/*.yml and power-architecture.dot are
+original hardware design sources under CERN-OHL-P-2.0. Generated wiring diagrams
+and explanatory documentation use CC-BY-4.0. The original build.py renderer and
+repository verification scripts use MIT. Third-party WireViz/Graphviz are not
+relicensed or bundled by these grants.

@@ -1,0 +1,17 @@
+[Unit]
+Description=Publish GPS position for Survival Kit maps
+Wants=gpsd.service
+After=gpsd.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+RuntimeDirectory=kit-gps
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 /usr/local/lib/kit-gps/position.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

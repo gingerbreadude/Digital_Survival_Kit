@@ -1,0 +1,29 @@
+# Local setup and runtime data are not release inputs.
+config.local
+**/config.local
+__pycache__/
+*.pyc
+*.log
+*.key
+*.sqlite3
+*.pmtiles
+*.zim
+*.mp4
+recordings/
+.venv/
+node_modules/
+# Blender's automatic backups may contain unsanitized editor state.
+*.blend1
+*.blend2
+
+# Local development, credentials and private review material.
+.env
+.env.*
+!.env.example
+.venv/
+**/.venv/
+.DS_Store
+Thumbs.db
+private/
+backups/
+*.zip
