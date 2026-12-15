@@ -22,7 +22,7 @@ Version 12 regression checks passed on that USB system before and after a normal
 
 Those earlier regression checks are separate from the final fresh-install evidence below.
 
-## Final fresh install and offline boot â€” 2026-12-10
+## Final fresh install and offline boot — 2026-12-10
 
 The verified official base OS image was written to the approved Lexar USB drive and all 5,821,693,952 image bytes were read back with the expected SHA-256. No operational settings or personal datasets were restored. Frozen v14's archive and internal checksums passed before installation. The installer completed once, exit 0, without candidate edits or stage retries. Its completion marker was present and its progress marker removed. All 42 application/authentication checks passed before reboot.
 
@@ -39,6 +39,6 @@ Physical dimensions and fit, exact-export printability, fastener/insert choices,
 
 ## Wiring and repository package — 2026-12-14
 
-Six wiring diagrams and editable sources were added after the builder reviewed the prototype connections: GPS/PPS and relay control, shared5V fan return, touch controls, DC positive/negative paths and inline fuse ratings, and display/USB interfaces. Included topology uses a battery-negative shunt,15A charging-port fuse,20A battery-positive fuse,7.5A buck-input fuse,15A USB-C/A outlet fuse and no resettable breaker. Diagram colors identify function rather than installed insulation colors.
+Six wiring diagrams and editable sources were added after the builder reviewed the prototype connections: GPS/PPS and relay control, shared 5 V fan return, touch controls, DC positive/negative paths and inline fuse ratings, and display/USB interfaces. Included topology uses a battery-negative shunt, 15 A charging-port fuse, 20 A battery-positive fuse, 7.5 A buck-input fuse, 15 A USB-C/A outlet fuse and no resettable breaker. Diagram colors identify function rather than installed insulation colors.
 
-These additions document the build; they do not constitute independent electrical certification or fill unspecified wire gauges, connector/pad orientation or protection details. The installer and application bytes remain identical to the2026-12-10 software-validated release. Repository integrity checks verify manifests, source syntax, diagram XML and local Markdown links without repeating hardware tests.
+These additions document the build; they do not constitute independent electrical certification or fill unspecified wire gauges, connector/pad orientation or protection details. The installer and application bytes remain identical to the 2026-12-10 software-validated release. Repository integrity checks verify manifests, source syntax, diagram XML and local Markdown links without repeating hardware tests.
