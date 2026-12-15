@@ -1,42 +1,71 @@
 # Survival Kit
 
-A Raspberry Pi 5 field computer in a portable case, with an offline reference library, saved videos, maps, radio reception, GNSS time and position, and a local Wi-Fi network.
+A Raspberry Pi 5 field computer housed in a portable case, with an offline reference library, the ability to save YouTube videos, offline maps, radio reception, GNSS time and position, and a local Wi-Fi network.
 
-Created by **gingerbreadude**. This repository is a builder's project: editable designs, print exports, software, and an account of the build. It is not a finished appliance or a complete electrical assembly manual.
+I originally built this kit as a personal project to explore how much useful information and functionality I could pack into a self-contained, portable system without relying on an internet connection. After sharing the build online, I received far more interest than I ever anticipated, so I decided to make the designs and software available for anyone interested in building their own.
+
+Please keep in mind that this is a builder's project. I'm sharing my designs, print files, software, and documentation of how I built my kit. It is not a finished appliance or a comprehensive electrical assembly manual. I'm happy to answer questions where I can, but I can't guarantee the results of someone else's build.
 
 ![Survival Kit outdoors with its display, keyboard and antenna](photos/hardware/outdoor-open-kit-wide.jpg)
 
 ## What is included
 
-- `hardware/cad/`: five editable Blender designs, prepared as geometry-only copies with hidden file paths and unrelated scene data removed.
-- `hardware/stl/`: eleven owner-supplied exports and two newly exported fuse-holder objects. Import at one unit per millimeter. See [printable parts](docs/printable-parts.md) for known mesh findings.
-- `hardware/wiring/`: six color-coded wiring diagrams, editable WireViz YAML / Graphviz DOT sources, and a renderer. See [wiring documentation](hardware/wiring/README.md).
-- `inventory/parts-inventory.xlsx`: parts inventory and planning estimates. Individual prices are blank; totals are historical planning allowances, not verified receipts or current quotes.
-- `photos/`: selected photographs and interface captures. Some show different assembly states. They illustrate the build rather than specify wiring or assembly order.
-- `docs/`: fabrication notes and limitations.
-- `software/bootstrap/`: checksummed installer source, required notices, pinned map-tool runtime source, and the tested ARM64 map-tool build.
+- `hardware/cad/`: Five editable Blender designs, provided as geometry-only copies with personal file paths and unrelated scene data removed.
+- `hardware/stl/`: Eleven original print exports and two newly exported fuse-holder objects. Import at one unit per millimeter. See [printable parts](docs/printable-parts.md) for known mesh issues.
+- `hardware/wiring/`: Six color-coded wiring diagrams, editable WireViz YAML / Graphviz DOT sources, and a renderer. See [wiring documentation](hardware/wiring/README.md).
+- `inventory/parts-inventory.xlsx`: Parts inventory and estimated build costs. Individual prices are blank, and the totals reflect my original planning estimates rather than verified receipts or current prices.
+- `photos/`: Photographs of the build and screenshots of the software interface. Some were taken at different stages of assembly.
+- `docs/`: Additional fabrication notes, documentation, and known limitations.
+- `software/bootstrap/`: Checksummed installer source, required notices, pinned map-tool runtime source, and the tested ARM64 map-tool build.
 
-The software completed a fresh USB installation and offline validation on Raspberry Pi 5 with Raspberry Pi OS Trixie ARM64. This is an initial builder preview with the fabrication and testing limits documented below. See [software setup](docs/software-setup.md) and [validation status](docs/validation-status.md).
+The software has been tested through a fresh USB installation and offline validation on a Raspberry Pi 5 running Raspberry Pi OS Trixie ARM64. This is the initial public release of the project, and there are still limitations worth reviewing before starting your own build.
+
+See [software setup](docs/software-setup.md) and [validation status](docs/validation-status.md) for more information.
 
 ## Building the enclosure
 
-Read [mechanical notes](docs/mechanical-notes.md) before printing or drilling. The original build used PLA at 100% infill, with TPU supports, epoxy, and heat-set inserts. These are the builder's choices; they are not validated strength or temperature specifications.
+I recommend reading the [mechanical notes](docs/mechanical-notes.md) before printing anything or drilling into your case.
 
-Check parts in your slicer and establish fit before modifying a case. Some original printer-specific splits and dovetail joints were made in the slicer and are absent from the supplied CAD. Exact fastener sizes, insert sizes, support placement, and a drilling template are not established here. The modified case has no demonstrated waterproof or ingress-protection rating.
+For my build, I used PLA at 100% infill, TPU supports, epoxy, and heat-set inserts. These are simply the materials and methods I chose for my kit, not independently validated strength or temperature specifications.
 
-The newly exported fuse-holder objects retain the native object names `Cylinder` and `Cylinder.002`. Their roles, installed quantities and exact-export printability have not been physically verified. No automatic mesh repair was applied to the supplied exports.
+Make sure to check the parts in your slicer and verify fitment before modifying your case. Some of the original splits and dovetail joints were made directly in my slicer to accommodate my printer and are not reflected in the supplied CAD files.
+
+I haven't documented every fastener size, insert size, or support placement, nor have I provided an exact drilling template. While I made an effort to retain the water resistance of the original case, the modified enclosure has not been formally tested or rated for water or dust ingress.
+
+## Electrical and wiring
+
+I've included [wiring diagrams](hardware/wiring/README.md) to help explain how I wired my kit. Keep in mind that the photographs were taken at various stages of the build and should not be used as a step-by-step wiring guide.
+
+I'm not an electrical engineer, and the wiring diagrams are a representation of my own build. Wire gauges, connector and pad orientations, circuit protection, and component ratings have not been independently verified for reproduction.
+
+Please do your own research and ensure that the electrical components, wiring, and protection are appropriate for your build.
 
 ## Content and privacy
 
-Personal map areas, live coordinates, Wi-Fi profiles, credentials, recordings and downloaded videos or encyclopedia archives are excluded. Each builder obtains their own content and follows its license terms. A working map or library requires a separately downloaded dataset.
+For obvious reasons, I've excluded my personal map areas, live coordinates, Wi-Fi profiles, credentials, recordings, downloaded videos, and encyclopedia archives.
 
-Use the [wiring diagrams](hardware/wiring/README.md) for the documented prototype topology; photographs show several assembly states. Wire gauges, exact connector/pad orientation, protection coordination and component ratings are not independently verified for a reproduction build.
+You'll need to obtain your own datasets and content in accordance with their respective license terms. I've done my best to make downloading and managing this content as easy as possible through the dashboard, but the availability of these resources and the methods used to download them may change over time.
+
+I'm releasing this repository primarily to share what I've built and give others a starting point for their own projects. I don't currently plan to actively maintain the repository or provide ongoing software updates, but you're welcome to modify and build upon what I've provided.
 
 ## Reuse
 
-Credit **gingerbreadude** when reusing original project material. Original software uses MIT, hardware designs use CERN-OHL-P-2.0, and original documentation and photographic contributions use CC BY 4.0. Third-party components and content retain their own terms. See [licensing scope](LICENSING.txt) and the complete texts in `LICENSES/`.
+If you reuse any of my original work, please credit **gingerbreadude**.
 
+- Original software: MIT
+- Hardware designs: CERN-OHL-P-2.0
+- Original documentation and photographs: CC BY 4.0
+
+Third-party components and content retain their respective license terms. See [licensing scope](LICENSING.txt) and the complete license texts in `LICENSES/`.
 
 ## Repository checks
 
-Run `python tools/verify-release.py` to verify the root/bootstrap checksum manifests, diagram files and local documentation links. The check uses the Python standard library and does not contact or modify a kit. Hardware and clean-install validation scope is recorded in [validation status](docs/validation-status.md).
+You can run `python tools/verify-release.py` to verify the root/bootstrap checksum manifests, diagram files, and local documentation links.
+
+The script uses the Python standard library and does not contact or modify a kit. The scope of hardware and clean-install validation is documented in [validation status](docs/validation-status.md).
+
+## Final thoughts
+
+I've really enjoyed building this kit, and I appreciate all the interest, feedback, and suggestions I've received from the community. A lot of time went into designing, building, and configuring it, and I hope sharing my work saves someone else a little of that time.
+
+I'd love to see what others come up with, whether that's a reproduction of my kit or something entirely different inspired by it.
