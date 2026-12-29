@@ -1,0 +1,24 @@
+[Unit]
+Description=Survival Kit LoRa messages (Meshtastic)
+After=local-fs.target bluetooth.service
+
+[Service]
+User=kit-mesh
+Group=www-data
+SupplementaryGroups=dialout
+StateDirectory=kit-mesh
+StateDirectoryMode=0700
+RuntimeDirectory=kit-mesh kit-mesh-desktop
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStart=/opt/kit-mesh/venv/bin/python /opt/kit-mesh/kit-mesh.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,49 @@
+#!/bin/bash
+# Root helper for the Messages service. It can only do the few fixed things below to the kit's own hotspot.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+ETC=${KIT_HOTSPOT_ETC:-/etc/kit-mesh}; RUN=${KIT_HOTSPOT_RUN:-/run/kit-hotspot}
+find_hotspot() {
+  local u
+  while IFS=: read -r u _; do
+    [[ $(nmcli -g 802-11-wireless.mode con show "$u") == ap ]] && { echo "$u"; return; }
+  done < <(nmcli -t -f UUID,TYPE con show | grep ':802-11-wireless$')
+  echo "No hotspot found" >&2; return 1
+}
+guard() {        # Guests on the hotspot must not reach a LoRa radio that is also on it
+  local dev; dev=$(nmcli -g connection.interface-name con show "$H"); dev=${dev:-wlan0}
+  [[ $dev =~ ^[A-Za-z0-9_.-]+$ ]]
+  printf 'table inet kit_guard\ndelete table inet kit_guard\ntable inet kit_guard {\n  chain forward {\n    type filter hook forward priority -10;\n    iifname "%s" oifname "%s" drop\n  }\n}\n' "$dev" "$dev" | nft -f -
+}
+start() { nmcli -w 30 con up "$H" >/dev/null; }
+H=$(find_hotspot)
+case ${1:-} in
+  5ghz)          # Bluetooth and a 2.4 GHz hotspot cannot share the Pi's antenna
+    band=$(nmcli -g 802-11-wireless.band con show "$H"); channel=$(nmcli -g 802-11-wireless.channel con show "$H")
+    [[ $band != a ]] || exit 0
+    printf '%s\n%s\n' "$band" "$channel" > "$ETC/hotspot-2ghz"; chmod 644 "$ETC/hotspot-2ghz"
+    nmcli con modify "$H" 802-11-wireless.band a 802-11-wireless.channel 36
+    start || { "$0" 2ghz; exit 1; } ;;
+  2ghz)
+    [[ -f $ETC/hotspot-2ghz ]] || { echo "The hotspot was not moved" >&2; exit 1; }
+    { read -r band; read -r channel; } < "$ETC/hotspot-2ghz"
+    nmcli con modify "$H" 802-11-wireless.band "$band" 802-11-wireless.channel "$channel"
+    rm -f "$ETC/hotspot-2ghz"; start ;;
+  restart) start ;;
+  share)         # Gives the hotspot name and password to the Messages service, which passes them to a radio
+    # Without "rsn" the Pi's Wi-Fi offers only the old WPA, which these radios refuse to join.
+    [[ -e $ETC/wifi-radio ]] || nmcli -g 802-11-wireless.ap-isolation con show "$H" > "$ETC/hotspot-isolation"
+    nmcli con modify "$H" 802-11-wireless.ap-isolation yes 802-11-wireless-security.proto rsn \
+      802-11-wireless-security.pairwise ccmp 802-11-wireless-security.group ccmp
+    touch "$ETC/wifi-radio"; guard
+    install -d -m 755 "$RUN"
+    SSID=$(nmcli -e no -g 802-11-wireless.ssid con show "$H") PSK=$(nmcli -s -e no -g 802-11-wireless-security.psk con show "$H") \
+      python3 -c 'import json,os; print(json.dumps({"ssid": os.environ["SSID"], "psk": os.environ["PSK"]}))' | install -m 400 -o kit-mesh /dev/stdin "$RUN/login.json" ;;
+  done) rm -f "$RUN/login.json" ;;
+  unshare)       # No radio uses the hotspot any more. Isolation returns to what it was at the next hotspot start
+    case $(cat "$ETC/hotspot-isolation" 2>/dev/null) in 1|yes|true) was=yes ;; 0|no|false) was=no ;; *) was=default ;; esac
+    nmcli con modify "$H" 802-11-wireless.ap-isolation "$was"
+    rm -f "$ETC/hotspot-isolation" "$ETC/wifi-radio" "$RUN/login.json"; nft delete table inet kit_guard 2>/dev/null || true ;;
+  guard) [[ ! -e $ETC/wifi-radio ]] || guard ;;
+  *) echo "Unknown action" >&2; exit 2 ;;
+esac

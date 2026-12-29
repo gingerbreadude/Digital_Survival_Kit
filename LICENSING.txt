@@ -25,6 +25,12 @@ their original photographic contributions, not third-party content visible withi
 photographs or screenshots.
 Only explicitly identified original material falls within the grants above.
 
+LoRa messages add-on: the original files in software/lora-messages/ are MIT. They
+use the Meshtastic Python library (GPL-3.0-only), which is downloaded during setup
+and is not included here. Anyone who distributes the add-on together with that
+library must follow the GPL-3.0 for the combination. See
+software/lora-messages/README.md.
+
 Wiring documentation: hardware/wiring/*.yml and power-architecture.dot are
 original hardware design sources under CERN-OHL-P-2.0. Generated wiring diagrams
 and explanatory documentation use CC-BY-4.0. The original build.py renderer and

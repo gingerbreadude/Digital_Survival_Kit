@@ -1,0 +1,10 @@
+# Survival Kit phone alerts. Written by the kit's installer.
+listen-http: ":8093"
+auth-file: "/var/lib/ntfy/user.db"
+# Anyone on the kit's network may subscribe if they know a topic's name; only the kit may publish.
+auth-default-access: "read-only"
+web-root: disable
+# Messages are held in memory only, so a phone that was away can catch up.
+cache-duration: "12h"
+visitor-subscription-limit: 200
+visitor-request-limit-exempt-hosts: "127.0.0.1"

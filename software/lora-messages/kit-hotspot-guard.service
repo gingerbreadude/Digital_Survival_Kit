@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep hotspot guests away from a LoRa radio on the hotspot
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-hotspot guard
+
+[Install]
+WantedBy=multi-user.target
