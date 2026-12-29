@@ -1,0 +1,2 @@
+# Meshtastic radio with native ESP32-S3 USB (Heltec V4): stable name for the Messages service.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", GROUP="dialout", MODE="0660", SYMLINK+="kit-mesh"

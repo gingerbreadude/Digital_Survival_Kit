@@ -1,0 +1,5 @@
+// The Messages service may start these fixed hotspot jobs, and nothing else.
+polkit.addRule(function(action, subject) {
+  if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "kit-mesh" && action.lookup("verb") == "start" &&
+      /^kit-hotspot@(5ghz|2ghz|restart|share|done|unshare)\.service$/.test(action.lookup("unit"))) return polkit.Result.YES;
+});

@@ -1,0 +1,7 @@
+[Unit]
+Description=Survival Kit hotspot change (%i)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-hotspot %i
+TimeoutStartSec=90

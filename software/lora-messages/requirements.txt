@@ -1,0 +1,15 @@
+# Exact files for Raspberry Pi OS Trixie ARM64 (Python 3.13). Checked by get-files.sh.
+bleak==3.1.0 --hash=sha256:fa85c81173ee76c178c2362ed77adab755fdf289f66d830d3a5a8a09e6689976
+certifi==2026.11.20 --hash=sha256:2f5e8e14d13ccc514b65875415b7f12854b01864f84455c2afc75b66c17f80d4
+charset-normalizer==3.5.3 --hash=sha256:fd0341b9dea133d187d7c5a2cd7e21ae6449a7b68ea8c2454f9cf77def11ec1b
+dbus-fast==5.2.0 --hash=sha256:f0c3d3f153fbcdaae27409afe7ac42654ed768c8de2da35aa929ba4143935455
+idna==3.22 --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
+meshtastic==2.7.11 --hash=sha256:af73cef7ae6da18b4a424ccb171c0053a09bca2dd83d10f8a95cf2e8e5936e1b
+packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+protobuf==7.37.1 --hash=sha256:c494ba8431716cae99d878cf5c7bacb778e4037b0da3c9b060e93e799705801b
+pypubsub==4.0.7 --hash=sha256:929e578a752fcaecc630f277a963ff1870a94089f71e7e3ae7cf8e62af5d6b95
+pyserial==3.5 --hash=sha256:c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0
+pyyaml==6.0.5 --hash=sha256:3979ce0c178aac8e75a6b4f03df9a6fe9d1f0a69b641b820c096ac0c19d96a36
+requests==2.34.2 --hash=sha256:e9adb7992624fe111ddbd07653f8791c60bd716dfe21309ee0e34d55391be90f
+tabulate==0.9.0 --hash=sha256:1a45c97c45b0a7f8b7a8d1a2c0bc67eb47adcb7959abb9899f1bd2147290b6eb
+urllib3==2.8.1 --hash=sha256:be5c3c330eb9fd9d57a7f2ee215bd7ee4cd562f3f12a93f4e9458462e0315732

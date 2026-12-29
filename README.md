@@ -16,6 +16,7 @@ Please keep in mind that this is a builder's project. I'm sharing my designs, pr
 - `inventory/parts-inventory.xlsx`: Parts inventory and estimated build costs. Individual prices are blank, and the totals reflect my original planning estimates rather than verified receipts or current prices.
 - `photos/`: Photographs of the build and screenshots of the software interface. Some were taken at different stages of assembly.
 - `docs/`: Additional fabrication notes, documentation, and known limitations.
+- `software/lora-messages/`: Optional [LoRa messaging add-on](software/lora-messages/README.md) for a Meshtastic radio over USB, Wi-Fi, or Bluetooth.
 - `software/bootstrap/`: Checksummed installer source, required notices, pinned map-tool runtime source, and the tested ARM64 map-tool build.
 
 The software has been tested through a fresh USB installation and offline validation on a Raspberry Pi 5 running Raspberry Pi OS Trixie ARM64. This is the initial public release of the project, and there are still limitations worth reviewing before starting your own build.
@@ -38,6 +39,7 @@ Saved-file playback has been tested; online YouTube downloading has not been val
 - [Mechanical notes](docs/mechanical-notes.md)
 - [Wiring documentation](hardware/wiring/README.md)
 - [Software setup](docs/software-setup.md)
+- [LoRa messages add-on](software/lora-messages/README.md)
 - [Validation report](docs/validation-status.md)
 
 ## Building the enclosure

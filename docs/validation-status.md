@@ -42,3 +42,9 @@ Physical dimensions and fit, exact-export printability, fastener/insert choices,
 Six wiring diagrams and editable sources were added after the builder reviewed the prototype connections: GPS/PPS and relay control, shared 5 V fan return, touch controls, DC positive/negative paths and inline fuse ratings, and display/USB interfaces. Included topology uses a battery-negative shunt, 15 A charging-port fuse, 20 A battery-positive fuse, 7.5 A buck-input fuse, 15 A USB-C/A outlet fuse and no resettable breaker. Diagram colors identify function rather than installed insulation colors.
 
 These additions document the build; they do not constitute independent electrical certification or fill unspecified wire gauges, connector/pad orientation or protection details. The installer and application bytes remain identical to the 2026-12-10 software-validated release. Repository integrity checks verify manifests, source syntax, diagram XML and local Markdown links without repeating hardware tests.
+
+## LoRa messages add-on — 2026-12-29
+
+The add-on was developed and used on the builder's own Pi 5 kit with a Heltec V4 radio running Meshtastic 2.7.26 (US region). On that kit, these worked on real hardware: messages both ways over USB and over the kit's Wi-Fi, Bluetooth pairing by PIN, moving a radio from Bluetooth to the kit's Wi-Fi, reconnecting after a kit restart, blocking a hotspot guest's phone from the radio, popups on the kit's screen, and ntfy alerts on a locked Android phone.
+
+That kit's website differs from the one the bootstrap installs. For this repository, the website changes were checked against a copy of the bootstrap files, not by a complete fresh installation. Staying connected over Bluetooth for long periods, switching between USB and Wi-Fi, other radio models, other regions, and radio range were tested only in simulation or not at all.

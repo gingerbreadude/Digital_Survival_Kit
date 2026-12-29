@@ -62,6 +62,10 @@ For additional read-only checks, run `python3 tests/service-checks.py` from the 
 
 If installation fails, preserve the error output. An interrupted run on the approved media can resume using its protected progress marker. Do not remove guards to install over an unrelated kit. Dependency packages and some Python dependencies are resolved at install time; installed versions are recorded in `/var/lib/survival-kit-bootstrap/`. This is not a completely locked operating-system image.
 
+## Add LoRa messages (optional)
+
+With a Meshtastic radio, the kit can send and receive text messages without internet. Install the [LoRa messages add-on](../software/lora-messages/README.md) after the steps above.
+
 ## Use and load content
 
 The desktop launcher opens the local homepage after login. On an enabled hotspot, join the configured network, choose to stay connected if warned that it has no internet, and open **http://survival-kit.home.arpa/**. **http://192.168.42.1/** is the direct-address fallback. The default hotspot provides local access without internet sharing; it is not an internet router or an automatic captive-portal popup.
