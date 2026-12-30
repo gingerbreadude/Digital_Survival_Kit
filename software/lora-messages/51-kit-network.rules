@@ -1,0 +1,5 @@
+// The Messages service may start these two jobs, which check the request themselves.
+polkit.addRule(function(action, subject) {
+  if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "kit-mesh" && action.lookup("verb") == "start" &&
+      ["kit-network.service", "kit-https-set.service"].indexOf(action.lookup("unit")) >= 0) return polkit.Result.YES;
+});

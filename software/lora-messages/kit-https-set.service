@@ -1,0 +1,7 @@
+[Unit]
+Description=Survival Kit certificate choice
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-https set
+TimeoutStartSec=90

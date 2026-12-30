@@ -21,3 +21,15 @@
 .mesh-codes{margin:.4rem 0;display:grid;gap:.45rem}.mesh-codes div{display:flex;gap:.4rem 1rem;align-items:center;flex-wrap:wrap}.mesh-codes dt{min-width:8rem}.mesh-codes dd{margin:0;font-size:1.2rem;font-weight:700;letter-spacing:.06em;overflow-wrap:anywhere}
 .mesh-links+.mesh-row{margin-top:.6rem}#bt-pin-form{margin:.5rem 0 .8rem}#bt-pin{margin-left:.6rem}
 .mesh-links{list-style:none;padding:0;margin:.5rem 0}.mesh-links li{display:flex;gap:.5rem 1rem;justify-content:space-between;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding:.55rem 0;overflow-wrap:anywhere}.mesh-links label{display:flex;align-items:center;gap:.4rem}.mesh-links input{width:1.15rem;height:1.15rem;accent-color:var(--accent)}
+
+.mesh-links li>div:first-child{flex:1 1 14rem;min-width:0}#flash-bar{width:100%;max-width:30rem;accent-color:var(--accent)}.mesh-links code{overflow-wrap:anywhere;font-size:.85em}.mesh-shell input[type=file]{padding:.35rem}
+.mesh-off{display:none!important}
+.mesh-tabs{display:flex;gap:.4rem;overflow-x:auto;margin:0 0 1rem;padding:.2rem .1rem .5rem;border-bottom:1px solid var(--line);scrollbar-width:thin}
+.mesh-tabs a{flex:none;position:relative;padding:.55rem .9rem;border:1px solid transparent;border-radius:8px;color:var(--text)!important;text-decoration:none;white-space:nowrap}
+.mesh-tabs a:hover{border-color:var(--line)}.mesh-tabs a[aria-current]{border-color:var(--accent);color:var(--accent)!important;font-weight:650}
+.mesh-dot::after{content:"";position:absolute;top:.35rem;right:.3rem;width:.55rem;height:.55rem;border-radius:50%;background:#ffb36b}
+.mesh-shell details{margin:.9rem 0 .2rem}.mesh-shell summary{cursor:pointer;font-weight:650;padding:.35rem 0}
+#overview-now li{flex-wrap:nowrap}#overview-now li>div:first-child{position:relative;padding-left:1.3rem;flex:1 1 auto}#overview-now li>div:first-child::before{content:"";position:absolute;left:0;top:.45rem;width:.65rem;height:.65rem;border-radius:50%;border:2px solid var(--muted)}
+#overview-now .now-good>div:first-child::before{background:#5fd39a;border-color:#5fd39a}#overview-now .now-bad>div:first-child::before{background:#ffb36b;border-color:#ffb36b}
+.mesh-shell .mesh-tabs{flex-wrap:wrap}@media(max-width:700px){html body .mesh-shell .mesh-tabs{flex-wrap:nowrap}}
+.mesh-pinned{border-color:var(--accent);overflow-wrap:anywhere}#board-posts p{margin:.3rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere}#board-new-code{font:700 1.4rem ui-monospace,monospace;letter-spacing:.08em;color:var(--accent)}

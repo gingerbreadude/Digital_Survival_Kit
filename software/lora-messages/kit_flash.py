@@ -1,0 +1,327 @@
+"""Puts Meshtastic or MeshCore on a Heltec V4 that is plugged into the kit by USB. Works offline."""
+import asyncio
+import gzip
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+from threading import Lock, Thread, Timer
+import time
+
+log = logging.getLogger("kit-mesh.flash")
+FILES = Path(os.environ.get("KIT_FLASH_FILES", Path(__file__).with_name("firmware")))
+SIZE = 16 * 1024 * 1024
+COPIES = 5                 # Saved copies kept for each radio
+KINDS = {"meshtastic": "Meshtastic", "meshcore": "MeshCore for a phone", "meshcore_usb": "MeshCore for this kit or a computer"}
+# (name, Meshtastic region, MeshCore's suggested MHz, kHz, spreading factor, coding rate, path hash mode: 1 is 2-byte)
+REGIONS = {
+    "us": ("United States", "US", 910.525, 62.5, 7, 5, 1),
+    "ca": ("Canada", "US", 910.525, 62.5, 7, 5, 2),
+    "eu": ("Europe and UK (868 MHz)", "EU_868", 869.618, 62.5, 8, 8, None),
+    "au": ("Australia", "ANZ", 916.575, 62.5, 7, 7, 1),
+    "nz": ("New Zealand", "ANZ", 917.375, 62.5, 7, 5, 1),
+}
+NOT_V4 = "This does not look like a Heltec V4, so the kit left it alone."
+
+
+class Flasher:
+    def __init__(self, radio, core, state, default_region):
+        self.core = core
+        self.radio, self.copies, self.default_region = radio, Path(state) / "radio-copies", default_region
+        self.lock, self.job = Lock(), None
+        self.copies.mkdir(mode=0o700, exist_ok=True)
+        try:
+            self.files = json.loads((FILES / "manifest.json").read_text())
+        except (OSError, ValueError):
+            self.files = {}
+
+    # What the page shows ------------------------------------------------------
+    def saved(self):
+        found = []
+        for path in self.copies.glob("*.json"):
+            try:
+                found.append(json.loads(path.read_text()))
+            except (OSError, ValueError):
+                log.warning("Unreadable saved copy: %s", path.name)
+        return sorted(found, key=lambda c: c["at"], reverse=True)
+
+    def summary(self):
+        ports, links = self.radio.ports(), self.radio.known()
+        return {"ready": bool(self.files), "job": self.job, "region": self.default_region(),
+                "radios": [{"key": k, "name": links.get(k, {}).get("name") or "New radio", "id": k[-5:]} for k in ports],
+                "kinds": [[k, KINDS[k], self.files[k]["version"]] for k in KINDS if k in self.files],
+                "regions": [[k, r[0]] for k, r in REGIONS.items()],
+                "copies": [{**c, "here": c["key"] in ports} for c in self.saved()]}
+
+    # Operator's choices ---------------------------------------------------------
+    def start(self, key, kind, region, name, backup):
+        if kind not in KINDS or kind not in self.files:
+            raise ValueError("Choose what to put on the radio.")
+        if region not in REGIONS:
+            raise ValueError("Choose where the radio will be used.")
+        name = " ".join(name.split())
+        if len(name.encode()) > 23 or not name.isprintable():
+            raise ValueError("Use a name of up to 23 plain characters. Accents and emoji take more room.")
+        self.begin(key, KINDS[kind], lambda: self.install(key, kind, region, name, backup))
+
+    def restore(self, copy_id):
+        copy = next((c for c in self.saved() if c["id"] == copy_id), None)
+        if copy is None:
+            raise ValueError("That saved copy is gone.")
+        self.begin(copy["key"], "Saved copy", lambda: self.put_back(copy))
+
+    def delete(self, copy_id):
+        if self.active():
+            raise ValueError("Wait for the radio to finish.")
+        if not any(c["id"] == copy_id for c in self.saved()):
+            raise ValueError("That saved copy is gone.")
+        self.drop(copy_id)
+
+    def dismiss(self):
+        with self.lock:
+            if not self.active():
+                self.job = None
+
+    def active(self):
+        return bool(self.job and self.job["state"] == "working")
+
+    def drop(self, copy_id):
+        for end in (".json", ".bin.gz"):
+            (self.copies / (copy_id + end)).unlink(missing_ok=True)
+
+    def begin(self, key, what, work):
+        with self.lock:
+            if self.active():
+                raise ValueError("The kit is already working on a radio.")
+            if key not in self.radio.ports():
+                raise ValueError("Plug that radio into the kit by USB first.")
+            self.job = {"key": key, "what": what, "state": "working", "step": "Getting the radio ready", "percent": None, "wrote": False, "note": ""}
+            self.radio.flashing = key
+        self.radio.wake.set()
+        self.core.wake.set()
+
+        def run():
+            try:
+                note = work()
+                self.job = {**self.job, "state": "done", "note": note, "percent": None}
+                log.info("Flashing finished: %s", what)
+            except Exception as error:
+                log.warning("Flashing failed: %s: %s", type(error).__name__, error, exc_info=not isinstance(error, ValueError))
+                why = str(error) if isinstance(error, ValueError) else "The radio stopped responding."
+                more = " It will not work until you flash it again or put a saved copy back. Both are safe to repeat." if self.job["wrote"] else " Nothing on the radio was changed."
+                self.job = {**self.job, "state": "failed", "note": why + more, "percent": None}
+            finally:
+                self.radio.flashing = None
+                self.radio.wake.set()
+        Thread(target=run, daemon=True).start()
+
+    # Working with the radio -----------------------------------------------------
+    def step(self, text):
+        self.job = {**self.job, "step": text, "percent": None}
+
+    def port(self, seconds=25):
+        """The radio's port. It disappears for a moment whenever the radio restarts."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            port = self.radio.ports().get(self.job["key"])
+            if port and os.access(port, os.R_OK | os.W_OK):
+                return port
+            time.sleep(.5)
+        raise ValueError("The radio is no longer plugged in.")
+
+    def tool(self, *command, after="no-reset", limit=300):
+        """Run Espressif's esptool, following its progress."""
+        process = subprocess.Popen([sys.executable, "-m", "esptool", "--chip", "esp32s3", "--port", self.port(), "--after", after, *map(str, command)],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONUNBUFFERED": "1", "NO_COLOR": "1"})
+        watchdog, output = Timer(limit, process.kill), b""
+        watchdog.start()
+        try:
+            while part := os.read(process.stdout.fileno(), 4096):
+                output += part
+                shown = re.findall(rb"(\d{1,3})(?:\.\d+)? ?%", output[-400:])
+                if shown:
+                    self.job = {**self.job, "percent": min(int(shown[-1]), 100)}
+            code = process.wait()
+        finally:
+            watchdog.cancel()
+            process.stdout.close()
+        text = output.decode(errors="replace")
+        if code:
+            log.warning("esptool %s: %s", command[0], " | ".join(text.replace("\r", "\n").splitlines()[-3:]))
+            raise OSError("esptool failed")
+        return text
+
+    def release(self):
+        """Wait until the Messages service lets go of the radio, then make sure it is a Heltec V4."""
+        end = time.monotonic() + 100
+        while self.job["key"] in (self.radio.link, self.radio.trying, self.radio.lent) and time.monotonic() < end:
+            time.sleep(.3)
+        self.step("Checking the radio")
+        for attempt in range(4):
+            time.sleep(2)
+            try:
+                text = self.tool("flash-id", limit=40)
+                break
+            except OSError:
+                if attempt == 3:
+                    raise ValueError("The radio did not answer. Unplug it, hold its PRG button while you plug it back in, let go, then try again.") from None
+        memory = re.search(r"PSRAM (\d+)MB", text)
+        if "ESP32-S3" not in text or not re.search(r"flash size: 16MB", text) or not memory or memory[1] not in ("2", "8"):
+            raise ValueError(NOT_V4)
+        return "v4" if memory[1] == "2" else "r8"
+
+    def back_up(self):
+        self.step("Saving a copy of the radio")
+        key, link = self.job["key"], self.radio.known().get(self.job["key"], {})
+        copy_id = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
+        with tempfile.TemporaryDirectory(dir=self.copies) as work:
+            image = Path(work) / "image"
+            self.tool("read-flash", 0, hex(SIZE), image)
+            data = image.read_bytes()
+        if len(data) != SIZE:
+            raise ValueError("The copy was incomplete.")
+        kind = contents(data)
+        if kind == "Blank":
+            return
+        try:
+            with gzip.open(self.copies / (copy_id + ".bin.gz"), "wb", compresslevel=3) as out:
+                out.write(data)
+            (self.copies / (copy_id + ".json")).write_text(json.dumps({"id": copy_id, "key": key, "at": time.time(), "kind": kind,
+                                                                       "name": link.get("name") or "New radio", "sha256": hashlib.sha256(data).hexdigest()}))
+        except OSError:
+            self.drop(copy_id)
+            raise ValueError("The kit could not save the copy. Its storage may be full.") from None
+        for old in [c for c in self.saved() if c["key"] == key][COPIES:]:
+            self.drop(old["id"])
+
+    def parts(self, kind, board):
+        """[offset, file, ...] with every file checked first."""
+        found = []
+        for offset, name, digest in self.files[kind][board]:
+            try:
+                data = (FILES / name).read_bytes()
+            except OSError:
+                data = b""
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError("The kit’s firmware files are damaged.")
+            found += [offset, FILES / name]
+        return found
+
+    def install(self, key, kind, region, name, backup):
+        board = self.release()
+        core = kind != "meshtastic"
+        first, second = self.parts("meshcore_usb" if core else kind, board), self.parts(kind, board) if kind == "meshcore" else None
+        if backup:
+            self.back_up()
+        self.step("Erasing the radio")
+        self.job = {**self.job, "wrote": True}
+        self.tool("erase-flash")
+        self.step(f"Writing {'MeshCore' if core else 'Meshtastic'}")
+        self.tool("write-flash", *first, after="hard-reset")
+        self.step("Setting it up")
+        # MeshCore starts on European frequencies. The computer version is set up by USB first, and the phone version keeps those settings.
+        node, shown = (self.set_up_core if core else self.set_up_meshtastic)(REGIONS[region], name)
+        if second:
+            self.step("Writing the phone version")
+            self.tool("write-flash", *second, after="hard-reset")
+        self.radio.update(key, name=shown[:40], node=node, auto=not second, broken=False, mesh="meshcore_phone" if second else "meshcore" if core else "")
+        self.core.fails.pop(key, None)
+        self.core.later.pop(key, None)
+        if not core:
+            return f"{shown} is ready. The kit now connects to it. To add the kit’s private channels, use “Give a radio the private channels”."
+        return f"{shown} is ready. " + ("Unplug it, then pair it in the MeshCore phone app with the PIN on its screen." if second
+                                        else "The kit now connects to it. To talk with Meshtastic, use “Link Meshtastic and MeshCore”.")
+
+    def put_back(self, copy):
+        self.release()
+        try:
+            data = gzip.decompress((self.copies / (copy["id"] + ".bin.gz")).read_bytes())
+        except (OSError, EOFError):
+            data = b""
+        if hashlib.sha256(data).hexdigest() != copy["sha256"]:
+            raise ValueError("That saved copy is damaged.")
+        self.step("Putting the saved copy back")
+        self.job = {**self.job, "wrote": True}
+        with tempfile.TemporaryDirectory(dir=self.copies) as work:
+            image = Path(work) / "image"
+            image.write_bytes(data)
+            self.tool("write-flash", 0, image, after="hard-reset", limit=400)
+        tastic = copy["kind"] == "Meshtastic"
+        self.radio.update(copy["key"], name=copy["name"], auto=tastic or copy["kind"] == "MeshCore", broken=False, mesh="" if tastic else copy["kind"].lower())
+        return f"{copy['name']} is back as it was when the copy was made."
+
+    def tries(self, work):
+        """A new radio needs a while for its first start."""
+        for attempt in range(5):
+            time.sleep(4)
+            try:
+                return work(self.port())
+            except (Exception, SystemExit) as error:   # The Meshtastic library can raise either
+                log.info("Set-up attempt %s: %s: %s", attempt + 1, type(error).__name__, error)
+        raise ValueError("The firmware is on the radio, but setting its region failed.")
+
+    def set_up_meshtastic(self, region, name):
+        from meshtastic.protobuf import config_pb2
+        from meshtastic.serial_interface import SerialInterface
+        wanted = config_pb2.Config.LoRaConfig.RegionCode.Value(region[1])
+
+        def look(port, change):
+            iface = SerialInterface(port, timeout=30)
+            try:
+                node, user = iface.localNode, iface.getMyNodeInfo()["user"]
+                right = node.localConfig.lora.region == wanted and (not name or user["longName"] == name)
+                if change and not right:
+                    node.beginSettingsTransaction()
+                    if name:
+                        node.setOwner(name)
+                    node.localConfig.lora.region = wanted
+                    node.writeConfig("lora")
+                    node.commitSettingsTransaction()
+                    time.sleep(2)
+                elif not right:
+                    raise OSError("the settings were not kept")
+                return user["id"], user["longName"]
+            finally:
+                Thread(target=self.radio.quiet_close, args=(iface,), daemon=True).start()
+                time.sleep(1)
+        self.tries(lambda port: look(port, True))
+        return self.tries(lambda port: look(port, False))
+
+    def set_up_core(self, region, name):
+        from meshcore import EventType, MeshCore
+        _, _, mhz, khz, spread, rate, path = region
+
+        async def work(port):
+            core = await asyncio.wait_for(MeshCore.create_serial(port, 115200), 15)
+            if core is None:
+                raise OSError("no answer")
+            try:
+                steps = [core.commands.set_radio(mhz, khz, spread, rate)]
+                steps += [core.commands.set_name(name)] if name else []
+                steps += [core.commands.set_path_hash_mode(path)] if path else []
+                for step in steps:
+                    if (await step).type == EventType.ERROR:
+                        raise OSError("a setting was refused")
+                info = (await core.commands.send_appstart()).payload
+                if abs(info["radio_freq"] - mhz) > .002 or info["radio_sf"] != spread or name and info["name"] != name:
+                    raise OSError("the settings were not kept")
+                return "core:" + info["public_key"][:12], info["name"]
+            finally:
+                await core.disconnect()
+        return self.tries(lambda port: asyncio.run(asyncio.wait_for(work(port), 40)))
+
+
+def contents(data):
+    """What a copy of a radio's memory holds."""
+    program = data[0x10000:0x650000]
+    if not program[:0x40000].strip(b"\xff"):
+        return "Blank"
+    core, tastic = program.count(b"meshcore"), program.count(b"meshtastic")
+    return "Other firmware" if core == tastic else "Meshtastic" if tastic > core else "MeshCore"

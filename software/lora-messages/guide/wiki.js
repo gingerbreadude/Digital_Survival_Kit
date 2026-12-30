@@ -1,0 +1,6 @@
+'use strict';
+const radio=new URL(location.href);radio.port='8092';radio.pathname='/';radio.search='';radio.hash='';document.getElementById('radio-link').href=radio.href;
+const search=document.getElementById('guide-search'),sections=[...document.querySelectorAll('article section')];
+search.addEventListener('input',()=>{const query=search.value.trim().toLowerCase();let visible=0;for(const section of sections){section.hidden=!!query&&!section.textContent.toLowerCase().includes(query);if(!section.hidden)visible++;}document.getElementById('no-results').hidden=visible>0;});
+document.querySelectorAll('nav a').forEach(link=>link.addEventListener('click',()=>{search.value='';search.dispatchEvent(new Event('input'));}));
+document.querySelectorAll('pre').forEach(block=>{const code=block.querySelector('code');const button=document.createElement('button');button.className='copy-command';button.textContent='Copy command';button.onclick=async()=>{try{await navigator.clipboard.writeText(code.textContent);button.textContent='Copied';}catch{const selection=window.getSelection();const range=document.createRange();range.selectNodeContents(code);selection.removeAllRanges();selection.addRange(range);button.textContent='Selected — use Copy';}};block.prepend(button);});

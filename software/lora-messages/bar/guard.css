@@ -1,0 +1,14 @@
+html body dialog.kit-ask{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(30rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem);overflow:auto;padding:1.25rem;border:1px solid #3a5568;border-radius:14px;background:#14202a;color:#eef4f8;font:16px/1.5 system-ui,sans-serif;text-align:left}
+.kit-ask::backdrop{background:rgba(4,9,14,.72)}
+html body .kit-ask h2{margin:0 0 .6rem;font-size:1.25rem;line-height:1.3;color:inherit}
+html body .kit-ask p{margin:0 0 .7rem;color:inherit;overflow-wrap:anywhere}
+.kit-ask-why{border-left:3px solid #f0a35e;padding:.1rem 0 .1rem .8rem;margin:.9rem 0}
+.kit-ask-why strong{color:#f6b57a}
+html body .kit-ask-why p{margin:.15rem 0 0}
+.kit-ask-row{display:flex;gap:.6rem;justify-content:flex-end;flex-wrap:wrap}
+html body .kit-ask-row button{min-height:44px}
+html body .kit-net{position:fixed;z-index:2147483100;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;margin:0 auto;box-sizing:border-box;max-width:34rem;max-height:calc(100dvh - 24px);overflow:auto;padding:1rem 1.1rem;border:1px solid #f0a35e;border-radius:14px;background:#14202a;color:#eef4f8;font:16px/1.45 system-ui,sans-serif;text-align:left;box-shadow:0 12px 40px rgba(0,0,0,.55)}
+html body .kit-net h2{margin:0 0 .4rem;font-size:1.15rem;color:inherit}
+html body .kit-net p{margin:0 0 .6rem;color:inherit;overflow-wrap:anywhere}
+html body .kit-net .kit-net-note{color:#f6b57a}
+.kit-net .kit-ask-row{justify-content:flex-start}

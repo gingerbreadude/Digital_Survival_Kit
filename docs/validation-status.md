@@ -48,3 +48,26 @@ These additions document the build; they do not constitute independent electrica
 The add-on was developed and used on the builder's own Pi 5 kit with a Heltec V4 radio running Meshtastic 2.7.26 (US region). On that kit, these worked on real hardware: messages both ways over USB and over the kit's Wi-Fi, Bluetooth pairing by PIN, moving a radio from Bluetooth to the kit's Wi-Fi, reconnecting after a kit restart, blocking a hotspot guest's phone from the radio, popups on the kit's screen, and ntfy alerts on a locked Android phone.
 
 That kit's website differs from the one the bootstrap installs. For this repository, the website changes were checked against a copy of the bootstrap files, not by a complete fresh installation. Staying connected over Bluetooth for long periods, switching between USB and Wi-Fi, other radio models, other regions, and radio range were tested only in simulation or not at all.
+
+## People on the map — 2026-12-29
+
+Checked with a simulated radio and made-up positions: who can see which channel, history, which channel the kit's position is sent on, and the map page in a desktop browser at computer, 1024 × 600 and phone sizes. The website changes apply cleanly to a copy of the bootstrap files. On one kit, a phone's position sent by a real Heltec V4 on a private channel arrived over LoRa and appeared on the map. Other radios receiving the kit's own position has not been confirmed.
+
+Renaming a radio from the management page was checked with a simulated radio only.
+
+## More radios, safer sharing, and a new layout — 2026-12-30
+
+**On the builder's kit, with real hardware:** installing Meshtastic and MeshCore on Heltec V4 radios, messages on both networks, passing messages between them, receiving both networks with an RTL-SDR, the choice for a new network, HTTPS with an outside certificate, and all pages after a restart. That kit's website differs from the one the bootstrap installs.
+
+**For this repository:** `get-files.sh` of both add-ons ran in full, with every checksum matching. Both installers then ran from start to finish on a pretend kit made from the bootstrap files, in an isolated space on a Pi 5 with its own folders and network. System commands that need administrator rights were replaced with stand-ins. The pages of the add-ons were opened, installing twice changed nothing the second time, updating from the version of 2026-12-29 gave the same pages as a new installation, and removing the add-ons restored the original pages exactly. The automatic checks for messages, MeshCore, channel links, locations, renaming, radio setup, and SDR listening passed on these files with simulated radios. The check for adding newer phone apps was not repeated on these files; it passed on the same program code earlier.
+
+**Not tested:**
+
+- a complete installation of the add-ons on a freshly installed kit
+- choosing who can open the kit, and the kit's HTTPS name, on the hotspot that the bootstrap sets up. Only the settings they write were checked
+- scanning the printed Quick connect codes with a phone
+- an outside certificate that ends and gets renewed
+- the backup and rebuild steps in the kit guide
+- radios other than the Heltec V4, and regions other than the United States
+
+Two radios on one unpowered USB hub did not work reliably on the builder's kit. Use a powered hub, or connect one of them over Wi-Fi.

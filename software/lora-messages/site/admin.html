@@ -1,0 +1,39 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kit Administration</title><link rel="stylesheet" href="/maps/maps-polished.css"><link rel="stylesheet" href="/home-button.css"><link rel="stylesheet" href="/bar/nav.css"></head><body><main class="shell admin-page">
+<header class="hero"><div><p class="eyebrow"><a href="/" class="kit-home-button">Kit Home</a> / ADMINISTRATION</p><h1>Kit Administration</h1><p class="intro">Everything you can set up or change on this kit.</p></div></header>
+<section class="panel" aria-label="Right now"><ul class="now" id="now" role="status"><li>Checking the kit…</li></ul></section>
+<label class="find">Find a setting <input id="find" type="search" placeholder="Try password, QR code, or maps" autocomplete="off"></label><p id="none" class="panel muted" role="status" hidden>Nothing matches. Try another word, or look in the <a href="/wiki/">kit guide</a>.</p>
+<div class="groups" id="groups">
+<section class="panel"><h2>Messages &amp; radios</h2><ul>
+<li data-words="overview status lora mesh meshtastic meshcore delete moderate send"><a href="/manager/mesh/"><strong>Messages overview</strong><span>What is connected, on, or paused.</span></a></li>
+<li data-words="connect bluetooth wifi usb rename name lora heltec disconnect"><a href="/manager/mesh/#radios"><strong>Radios</strong><span>Connect, rename, or use a radio without a cable.</span></a></li>
+<li data-words="flash firmware install new blank broken heltec switch meshcore meshtastic restore copy"><a href="/manager/mesh/#flash"><strong>Set up a new radio</strong><span>Install Meshtastic or MeshCore on a Heltec V4.</span></a></li>
+<li data-words="qr code password guest access invite private channel pause sending"><a href="/manager/mesh/#channels"><strong>Channels &amp; access codes</strong><span>Invite people, create channels, pause guest sending.</span></a></li>
+<li data-words="bridge link sdr dongle listen meshcore meshtastic relay pass"><a href="/manager/mesh/#links-sdr"><strong>Links &amp; SDR listening</strong><span>Pass messages between networks, or listen with the SDR.</span></a></li>
+<li data-words="bot help ping gps position share location tracking history"><a href="/manager/mesh/#automatic"><strong>Kit bot &amp; location sharing</strong><span>Automatic answers, and who can see where the kit is.</span></a></li>
+<li data-words="popup sound mute notification alert phone app apk android download ntfy"><a href="/manager/mesh/#alerts-apps"><strong>Alerts &amp; phone apps</strong><span>Popups on the kit’s screen, and apps guests can download.</span></a></li>
+<li data-words="board posting code pin notice moderate posts guest"><a href="/manager/mesh/#board"><strong>Message board</strong><span>Posting code, pinned notices, and guest posts.</span></a></li>
+<li data-words="sdr radio lock receiver station tuning password"><a id="radio-admin" href="http://survival-kit.local:8092/#admin-note"><strong>Radio receiver lock</strong><span>Decide who can change the station.</span></a></li>
+</ul></section>
+<section class="panel"><h2>Offline content</h2><ul>
+<li data-words="queue progress cancel retry download"><a href="/manager/downloads/"><strong>Downloads in progress</strong><span>Progress, cancel, and retry for everything below.</span></a></li>
+<li data-words="map area terrain topo sheet worldwide basemap update"><a href="/manager/maps/"><strong>Maps &amp; topo sheets</strong><span>Local areas, terrain, printable sheets, world map.</span></a></li>
+<li data-words="video youtube channel playlist sync schedule"><a href="/manager/videos/"><strong>Videos</strong><span>Add videos, and sync channels or playlists.</span></a></li>
+<li data-words="library wikipedia zim kiwix archive add download"><a href="/manager/archives/"><strong>Add to the library</strong><span>Find and download Wikipedia and other archives.</span></a></li>
+<li data-words="library wikipedia zim kiwix archive choose switch installed"><a href="/manager/library/"><strong>Choose the library archive</strong><span>Pick which downloaded archive people see.</span></a></li>
+</ul></section>
+<section class="panel"><h2>Kit health &amp; network</h2><ul>
+<li data-words="quick connect qr code print sheet join guest invite wifi wi-fi password address share poster"><a href="/manager/connect/"><strong>Quick connect</strong><span>Print or show codes that join the kit’s Wi-Fi and open it.</span></a></li>
+<li data-words="network ethernet cable wifi wi-fi internet serve share firewall ip subnet limit block ssh lan"><a href="/manager/network/"><strong>Networks</strong><span>Serve the kit on a network, or just use its connection.</span></a></li>
+<li data-words="https tls ssl certificate secure encryption name domain expire renew trust lock advanced"><a href="/manager/https/"><strong>HTTPS certificate</strong><span>Advanced: the kit’s name, its certificate, and what happens when it ends.</span></a></li>
+<li data-words="status storage disk space gps services"><a href="/health/"><strong>Kit health</strong><span>Services, GPS, storage, and maps at a glance.</span></a></li>
+<li data-words="time zone pps gps clock ntp source"><a href="/clock/"><strong>Clock &amp; time sources</strong><span>See if the kit is using GPS or network time.</span></a></li>
+<li data-words="satellite gnss gps beidou receiver mode"><a href="/manager/maps/#gnss-apply"><strong>Satellite receiver mode</strong><span>Choose GPS, BeiDou, or both.</span></a></li>
+</ul></section>
+<section class="panel"><h2>Backup &amp; help</h2><ul>
+<li data-words="backup restore save settings data"><a href="/manager/wiki/recovery.html#kit-data-backups"><strong>Back up &amp; restore</strong><span>Save settings, or everything on the kit.</span></a></li>
+<li data-words="rebuild reinstall new pi storage broken"><a href="/manager/wiki/recovery.html"><strong>Rebuild the kit</strong><span>Recover from failed storage or a new Pi.</span></a></li>
+<li data-words="equipment wiring pins hardware"><a href="/reference/"><strong>Equipment &amp; wiring</strong><span>What is inside the kit, and how it connects.</span></a></li>
+<li data-words="guide help manual how instructions fix repair broken command terminal bash ssh restart log service console"><a href="/manager/wiki/"><strong>Admin guide</strong><span>Set up and fix the kit, with the commands to type.</span></a></li>
+<li data-words="guide help manual how instructions guest user"><a href="/wiki/"><strong>Kit guide</strong><span>For everyone: how to use the kit.</span></a></li></ul>
+<details data-words="password reset forgot login account administration"><summary>Forgot the administration password?</summary><p>Go to the kit itself and press Ctrl+Alt+F3 to reach its text console. Sign in and run <code>sudo kit-admin-reset-password</code>. It lists the account names and asks for a new password.</p><p>For the radio page’s password, open the Radio page on the kit itself and use the reset control there.</p></details></section>
+</div></main><script src="/manager/admin.js"></script></body></html>

@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Networks</title><link rel="stylesheet" href="/maps/maps-polished.css"><link rel="stylesheet" href="/home-button.css"><link rel="stylesheet" href="/bar/nav.css"></head><body><main class="shell">
+<header class="hero"><div><p class="eyebrow"><a href="/" class="kit-home-button">Kit Home</a> / <a href="/manager/">ADMINISTRATION</a></p><h1>Networks</h1><p class="intro">Choose where the kit serves its pages, and where it only uses the connection.</p></div></header>
+<p id="net-said" class="panel" role="status" hidden></p>
+<section class="panel"><h2>Connected now</h2><div id="net-now"><p class="muted">Loading…</p></div></section>
+<section class="panel"><h2>The kit’s own hotspot</h2><p id="net-hotspot" class="muted"></p></section>
+<section class="panel" id="net-old-box" hidden><h2>Remembered networks</h2><p class="muted">The kit uses these choices when it joins them again. Forget one to be asked next time.</p><ul id="net-old" class="results"></ul></section>
+<section class="panel"><h2>When the kit joins a network</h2><form id="net-habits"><p><label>A network it has never seen <select id="net-new"><option value="ask">Keep it closed and ask</option><option value="closed">Keep it closed, do not ask</option><option value="open">Open it to everyone</option></select></label></p>
+<p><label>A network it knows <select id="net-known"><option value="keep">Use what was chosen before</option><option value="ask">Keep it closed and ask every time</option></select></label></p><p class="muted">Asking every time also happens after a restart, so someone must be at the kit’s own screen or on its hotspot to answer.</p><button class="primary">Save</button></form></section>
+<section class="panel"><h2>If you get locked out</h2><p class="muted">The kit’s own screen always works, and so does its hotspot while it is on. You can also open a terminal on the kit and run <code>sudo kit-network serve</code>.</p></section>
+</main><script src="/manager/network/network.js"></script></body></html>

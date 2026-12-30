@@ -1,12 +1,33 @@
 # Survival Kit
 
-A Raspberry Pi 5 field computer housed in a portable case, with an offline reference library, the ability to save YouTube videos, offline maps, radio reception, GNSS time and position, and a local Wi-Fi network.
+A Raspberry Pi 5 field computer housed in a portable case, with an offline reference library, the ability to save YouTube videos, offline maps, radio reception, GNSS time and position, and a local Wi-Fi network. With a small LoRa radio, it can also send text messages and show people on the map, without internet or cell service.
 
 I originally built this kit as a personal project to explore how much useful information and functionality I could pack into a self-contained, portable system without relying on an internet connection. After sharing the build online, I received far more interest than I ever anticipated, so I decided to make the designs and software available for anyone interested in building their own.
 
 Please keep in mind that this is a builder's project. I'm sharing my designs, print files, software, and documentation of how I built my kit. It is not a finished appliance or a comprehensive electrical assembly manual. I'm happy to answer questions where I can, but I can't guarantee the results of someone else's build.
 
 ![Survival Kit outdoors with its display, keyboard and antenna](photos/hardware/outdoor-open-kit-wide.jpg)
+
+## What it can do
+
+Everything below works from a browser on the kit's own Wi-Fi, without internet once it is set up. Items marked **add-on** need one more install step, and most of those need a LoRa radio.
+
+| | |
+| --- | --- |
+| **Learn** | Offline Wikipedia and other library archives, saved videos, and a searchable guide to the kit |
+| **Find your way** | Offline maps with the kit's live GPS position, printable USGS topo sheets, and a clock set by GPS |
+| **Listen** | A shared radio receiver with a waterfall, presets, and recordings |
+| **Leave a note** | A message board for everyone on the kit's Wi-Fi |
+| **Text by radio** (add-on) | Public and private channels over Meshtastic or MeshCore, with an access code for each private channel |
+| **See people on the map** (add-on) | Radios that share their location, with trails, distance, and search |
+| **Link two radio networks** (add-on) | Pass messages and locations between Meshtastic and MeshCore |
+| **Set up a blank radio** (add-on) | Install Meshtastic or MeshCore on a Heltec V4, and hand out the phone apps, all offline |
+| **Get alerts** (add-on) | Popups and sound on the kit's screen, and alerts on phones |
+| **Stay in touch on every page** (add-on) | Read and answer messages, and keep listening to the radio, while you use other pages |
+| **Share the kit safely** (add-on) | Choose which networks can open the kit, print Quick connect codes, and turn on HTTPS |
+| **Listen to LoRa with the SDR** (add-on) | Read Meshtastic or MeshCore with the RTL-SDR receiver when no LoRa radio is connected |
+
+**Do not rely on radio messages in an emergency.** LoRa delivery is never guaranteed.
 
 ## What is included
 
@@ -16,10 +37,11 @@ Please keep in mind that this is a builder's project. I'm sharing my designs, pr
 - `inventory/parts-inventory.xlsx`: Parts inventory and estimated build costs. Individual prices are blank, and the totals reflect my original planning estimates rather than verified receipts or current prices.
 - `photos/`: Photographs of the build and screenshots of the software interface. Some were taken at different stages of assembly.
 - `docs/`: Additional fabrication notes, documentation, and known limitations.
-- `software/lora-messages/`: Optional [LoRa messaging add-on](software/lora-messages/README.md) for a Meshtastic radio over USB, Wi-Fi, or Bluetooth.
+- `software/lora-messages/`: Optional [Messages add-on](software/lora-messages/README.md). It also brings the new homepage, administration pages, and kit guide.
+- `software/sdr-lora/`: Optional [SDR listening add-on](software/sdr-lora/README.md), for receiving LoRa messages with the RTL-SDR.
 - `software/bootstrap/`: Checksummed installer source, required notices, pinned map-tool runtime source, and the tested ARM64 map-tool build.
 
-The software has been tested through a fresh USB installation and offline validation on a Raspberry Pi 5 running Raspberry Pi OS Trixie ARM64. This is the initial public release of the project, and there are still limitations worth reviewing before starting your own build.
+The base software has been tested through a fresh USB installation and offline validation on a Raspberry Pi 5 running Raspberry Pi OS Trixie ARM64. The add-ons are used on my own kit, and their installers were rehearsed on a copy of the base software, but not on a freshly installed kit. There are still limitations worth reviewing before starting your own build.
 
 See [software setup](docs/software-setup.md) and [validation status](docs/validation-status.md) for more information.
 
@@ -30,6 +52,13 @@ See [software setup](docs/software-setup.md) and [validation status](docs/valida
 | ![Dashboard home screen](photos/screenshots/dashboard-home.jpg) | ![Offline video-library interface](photos/screenshots/offline-video-library.jpg) | ![Clock and time-source interface](photos/screenshots/clock-and-time-sources.jpg) |
 | Home screen with links to kit services. | Saved-video list with topic and search filters. | Clock, timers, and GNSS/PPS source status at capture time. |
 
+With the Messages add-on (made-up radios and messages):
+
+| Homepage | Messages | Administration |
+| --- | --- | --- |
+| ![Homepage with maps, messages, radio, and library links](photos/screenshots/homepage-with-messages.jpg) | ![Messages page with a private channel](photos/screenshots/lora-messages.jpg) | ![Kit Administration with grouped settings](photos/screenshots/kit-administration.jpg) |
+| Grouped by what you want to do. | Private and public channels, and radios nearby. | Every setting in one place, with a search. |
+
 Saved-file playback has been tested; online YouTube downloading has not been validated for this release. See [validation status](docs/validation-status.md) for the test scope and limitations.
 
 ## Getting started
@@ -39,7 +68,8 @@ Saved-file playback has been tested; online YouTube downloading has not been val
 - [Mechanical notes](docs/mechanical-notes.md)
 - [Wiring documentation](hardware/wiring/README.md)
 - [Software setup](docs/software-setup.md)
-- [LoRa messages add-on](software/lora-messages/README.md)
+- [Messages add-on](software/lora-messages/README.md)
+- [SDR listening add-on](software/sdr-lora/README.md)
 - [Validation report](docs/validation-status.md)
 
 ## Building the enclosure

@@ -1,0 +1,226 @@
+#!/usr/bin/python3 -I
+"""Decides who can open the kit on each network it joins. Runs as root; started by NetworkManager, the Messages service, or a person.
+
+A new network stays closed until someone chooses, and a known one keeps its choice. An admin can change both habits. The kit's own hotspot and its own screen are always served.
+By hand: sudo kit-network            shows the networks
+         sudo kit-network serve|use  sets every network the kit is on now
+"""
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+SAVED = Path(os.environ.get("KIT_NETWORK_SAVED", "/var/lib/kit-network/networks.json"))
+RUN = Path(os.environ.get("KIT_NETWORK_RUN", "/run/kit-network"))
+REQUEST = Path(os.environ.get("KIT_NETWORK_REQUEST", "/run/kit-mesh/network-request.json"))
+PATHS = {"PATH": os.environ.get("KIT_NETWORK_PATH", "/usr/sbin:/usr/bin:/sbin:/bin"), "LC_ALL": "C"}
+NEW = {"mode": "use", "ssh": True, "only": []}
+HABITS = {"new": ("ask", "closed", "open"), "known": ("keep", "ask")}          # What to do on joining. The first one is the default
+
+
+def run(*words, text=None):
+    return subprocess.run(words, input=text, capture_output=True, text=True, env=PATHS, timeout=20)
+
+
+def write(path, data, mode, group=None):
+    path.parent.mkdir(mode=0o755, exist_ok=True)
+    draft = path.with_name(path.name + ".new")
+    with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as stream:
+        json.dump(data, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    if group is not None:
+        os.chown(draft, 0, group)
+    os.chmod(draft, mode)
+    draft.replace(path)
+
+
+def load(path):
+    try:
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def router(gateway, device):
+    """The router's hardware address tells two networks with the same numbers apart."""
+    for _ in range(5):
+        found = re.search(r"lladdr ([0-9a-f:]{17})", run("ip", "neigh", "show", gateway, "dev", device).stdout)
+        if found:
+            return found[1]
+        run("ping", "-c1", "-W1", "-I", device, gateway)
+    return ""
+
+
+def look():
+    """(networks the kit has joined, devices that carry its own hotspot)"""
+    joined, hotspots = [], []
+    for line in run("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "dev").stdout.splitlines():
+        device, kind, state = (line.split(":") + ["", ""])[:3]
+        if not state.startswith("connected") or kind in ("loopback", "wifi-p2p") or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+            continue
+        rows = [r.partition(":")[::2] for r in run("nmcli", "-e", "no", "-t", "-f", "GENERAL.CON-UUID,IP4.GATEWAY,IP4.ADDRESS,IP6.ADDRESS", "dev", "show", device).stdout.splitlines()]
+        one = {k: v for k, v in rows}
+        uuid, gateway = one.get("GENERAL.CON-UUID", ""), one.get("IP4.GATEWAY", "")
+        name, met = "", router(gateway, device) if gateway and kind != "wifi" else "no router"
+        if kind == "wifi":
+            if run("nmcli", "-g", "802-11-wireless.mode", "con", "show", uuid).stdout.strip() == "ap":
+                hotspots.append(device)
+                continue
+            name = run("nmcli", "-e", "no", "-g", "802-11-wireless.ssid", "con", "show", uuid).stdout.strip()
+        addresses = [ipaddress.ip_interface(v) for k, v in rows if k.startswith(("IP4.ADDRESS", "IP6.ADDRESS")) and v]
+        addresses = [a for a in addresses if not a.ip.is_link_local] or addresses
+        subnets = [str(a.network) for a in addresses]
+        four = next((str(a.network) for a in addresses if a.version == 4), "")
+        mark = uuid if kind == "wifi" else met + " " + four
+        joined.append({"id": hashlib.sha256((kind + " " + mark).encode()).hexdigest()[:16], "device": device, "kind": "wifi" if kind == "wifi" else "wired",
+                       "name": (name if kind == "wifi" else "Wired network " + four).strip()[:64], "address": next((str(a.ip) for a in addresses), ""),
+                       "subnets": subnets, "router": bool(gateway), "unsure": not met})
+    return joined, hotspots
+
+
+def settle(joined, saved, before):
+    """Gives every network its rules. One that waits for an answer is closed. An answer counts until the kit leaves the network."""
+    for net in joined:
+        last, choice = before.get((net["id"], net["device"]), {}), saved["networks"].get(net["id"])
+        net["since"], net["known"] = last.get("since", int(time.time())), choice is not None
+        net["waits"] = saved["new"] == "ask" if choice is None else saved["known"] == "ask" and not last.get("answered") and net["id"] not in saved.get("answered", ())
+        net["answered"] = choice is not None and not net["waits"]
+        net.update({k: (choice or {**NEW, "mode": "serve" if saved["new"] == "open" else "use"})[k] for k in NEW})
+
+
+def rules(joined, hotspots):
+    """Existing visitors are cut off at once too: the kit's own outgoing connections never use the ports below 32768."""
+    lines = ['iifname "lo" accept'] + [f'iifname "{d}" accept' for d in hotspots]
+    lines += ["udp dport { 68, 546 } accept", "icmpv6 type != echo-request accept", "ip protocol icmp icmp type != echo-request accept"]
+    quiet = []
+    for net in joined:
+        choice, on = {**net, **(NEW if net["waits"] else {})}, f'iifname "{net["device"]}"'
+        lines.append(f"{on} tcp dport 22 " + ("accept" if choice["ssh"] else "drop"))
+        if choice["mode"] == "serve" and not choice["only"]:
+            lines.append(f"{on} accept")
+            continue
+        if choice["mode"] == "serve":
+            only = [ipaddress.ip_network(n) for n in choice["only"]]
+            for word, version in (("ip", 4), ("ip6", 6)):
+                some = ", ".join(str(n) for n in ipaddress.collapse_addresses(n for n in only if n.version == version))
+                if some:
+                    lines.append(f"{on} {word} saddr {{ {some} }} accept")
+        else:
+            quiet.append(f'oifname "{net["device"]}" udp dport 5353 drop')      # Do not announce the kit's name
+        lines.append(f"{on} tcp dport 1-32767 drop")
+    lines += ["ct state established,related accept", "drop"]
+    return "\n".join(["table inet kit_serve", "delete table inet kit_serve", "table inet kit_serve {", " chain arrive {", "  type filter hook input priority -5; policy accept;",
+                      *("  " + r for r in lines), " }", " chain leave {", "  type filter hook output priority -5; policy accept;", *("  " + r for r in quiet), " }", "}", ""])
+
+
+def apply(saved, seen=None):
+    joined, hotspots = seen or look()
+    settle(joined, saved, {(n["id"], n["device"]): n for n in load(RUN / "status.json").get("networks", [])})
+    done = run("nft", "-f", "-", text=rules(joined, hotspots))
+    if done.returncode:
+        sys.exit("The network rules were not changed: " + done.stderr.strip()[:300])
+    group = os.environ.get("KIT_NETWORK_GROUP")
+    if group is None:
+        import grp
+        group = grp.getgrnam("www-data").gr_gid
+    if any(n["unsure"] for n in joined):          # The router was slow to answer, so the network may be a known one. Look again soon
+        run("systemd-run", "--quiet", "--collect", "--on-active=20", "/usr/local/sbin/kit-network", "apply")
+    here = {n["id"] for n in joined}
+    write(RUN / "status.json", {"networks": joined, "hotspot": bool(hotspots), "new": saved["new"], "known": saved["known"], "others": [{"id": k, **v} for k, v in saved["networks"].items() if k not in here]}, 0o640, int(group))
+
+
+def hotspot():
+    """How to join the kit's own hotspot, for the quick-connect sheet. Only looks; changes nothing."""
+    for line in run("nmcli", "-t", "-f", "UUID,TYPE", "con", "show").stdout.splitlines():
+        uuid, _, kind = line.partition(":")
+        if kind != "802-11-wireless" or run("nmcli", "-g", "802-11-wireless.mode", "con", "show", uuid).stdout.strip() != "ap":
+            continue
+        one = lambda field: run("nmcli", "-s", "-e", "no", "-g", field, "con", "show", uuid).stdout.rstrip("\n")
+        return {"ssid": one("802-11-wireless.ssid"), "password": one("802-11-wireless-security.psk"), "hidden": one("802-11-wireless.hidden") == "yes",
+                "address": (re.search(r"[0-9.]+", one("ipv4.addresses")) or ["10.42.0.1"])[0]}
+    return {}
+
+
+def choose(saved, wanted, seen):
+    """Checks everything again: the request comes from a service with fewer rights."""
+    key, action = str(wanted.get("id", "")), wanted.get("action")
+    if action == "habits":
+        for habit, allowed in HABITS.items():
+            if wanted.get(habit) not in allowed:
+                sys.exit("That choice is not valid.")
+            saved[habit] = wanted[habit]
+        return
+    here, habits, saved = {n["id"]: n for n in seen[0]}, saved, saved["networks"]
+    if key not in here and key not in saved:
+        sys.exit("The kit does not know that network.")
+    if action == "forget":
+        saved.pop(key, None)
+        return
+    habits["answered"] = [key]
+    if action == "keep":                          # A known network keeps its own settings; a new one stays closed
+        saved.setdefault(key, {"name": here[key]["name"], "kind": here[key]["kind"], **NEW}) if key in here else None
+        return
+    mode, only = wanted.get("mode"), wanted.get("only", [])
+    if action != "set" or mode not in ("serve", "use") or not isinstance(only, list) or len(only) > 32:
+        sys.exit("That choice is not valid.")
+    only = [str(ipaddress.ip_network(str(n)[:50], strict=False)) for n in only]
+    about = here.get(key) or saved[key]
+    saved[key] = {"name": about["name"], "kind": about["kind"], "mode": mode, "ssh": wanted.get("ssh") is not False, "only": only}
+    while len(saved) > 60:
+        saved.pop(next(k for k in saved if k not in here))
+
+
+def main(word):
+    RUN.mkdir(mode=0o755, exist_ok=True)
+    with open(RUN / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        saved, seen = load(SAVED), None
+        saved = {"networks": saved.get("networks") if isinstance(saved.get("networks"), dict) else {}, **{h: saved.get(h) if saved.get(h) in a else a[0] for h, a in HABITS.items()}}
+        if word == "adopt":                       # First install: keep serving where the kit already serves
+            if not SAVED.exists():
+                seen = look()
+                saved["networks"] = {n["id"]: {"name": n["name"], "kind": n["kind"], **NEW, "mode": "serve"} for n in seen[0]}
+        elif word == "set":
+            try:
+                with open(os.open(REQUEST, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
+                    wanted = json.loads(stream.read(8000))
+                if isinstance(wanted, dict) and wanted.get("action") == "wifi":      # The service that asked owns the answer and deletes it
+                    owner = os.stat(REQUEST)
+                    answer = json.dumps(hotspot())
+                    os.setegid(owner.st_gid)
+                    os.seteuid(owner.st_uid)          # From here on with the service's own rights
+                    with open(os.open(REQUEST.with_name("wifi.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as out:
+                        out.write(answer)
+                    return
+                seen = look()
+                choose(saved, dict(wanted), seen)
+            except (OSError, ValueError, TypeError):
+                sys.exit("That choice is not valid.")
+        elif word in ("serve", "use"):
+            seen = look()
+            for net in seen[0]:
+                saved["networks"][net["id"]] = {"name": net["name"], "kind": net["kind"], "ssh": True, "only": [], "mode": word}
+            saved["answered"] = [n["id"] for n in seen[0]]
+        elif word not in ("apply", "show"):
+            sys.exit(__doc__)
+        if word != "show":
+            apply(saved, seen)
+            if word != "apply" and (word != "adopt" or not SAVED.exists()):
+                saved.pop("answered", None)
+                write(SAVED, saved, 0o600)
+        if word in ("show", "serve", "use"):
+            for net in load(RUN / "status.json").get("networks", []):
+                state = "waiting for an answer, so closed" if net["waits"] else {"serve": "serving the kit", "use": "just using it"}[net["mode"]]
+                print(f'{net["name"]} ({net["address"]}): {state}' + (", only to " + ", ".join(net["only"]) if net["only"] else "") + ("" if net["ssh"] else ", SSH off"))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) == 2 else "show" if len(sys.argv) == 1 else "")

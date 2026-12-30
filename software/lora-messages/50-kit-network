@@ -1,0 +1,6 @@
+#!/bin/sh
+# NetworkManager runs this whenever a connection changes
+case "$2" in up|down|dhcp4-change|dhcp6-change|reapply)
+  /usr/local/sbin/kit-network apply
+  systemctl start --no-block kit-https.service ;;      # The kit's own certificate also names its address here
+esac

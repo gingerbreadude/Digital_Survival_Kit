@@ -75,9 +75,17 @@ class Popups:
             pass
 
     def show(self, event):
-        while len(self.cards) >= MOST:
-            self.close(self.cards[0])
+        network = str(event.get("network", ""))               # A network question stays until it is answered, dismissed, or gone
+        gone = event.get("gone") or network
+        for card in [c for c in self.cards if gone and c.network == gone]:
+            self.close(card)
+        if "gone" in event:
+            return False
+        passing = [c for c in self.cards if not c.network]
+        while not network and len(passing) >= MOST:
+            self.close(passing.pop(0))
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        card.network = network
         card.get_style_context().add_class("card")
         card.set_size_request(420, -1)
 
@@ -104,12 +112,17 @@ class Popups:
                 ["xdg-open", SITE + ("/mesh/" if event["public"] else "/manager/mesh/")], start_new_session=True))
             button("Mute 1 hour", lambda: self.tell(mute=60))
             button("Mute channel", lambda: self.tell(off=event["key"]))
-        button("Close", lambda: None)
+        if network:
+            button("Choose", lambda: (self.tell(dismiss=network), subprocess.Popen(["xdg-open", SITE + "/manager/network/"], start_new_session=True)))
+            button("Not now", lambda: self.tell(dismiss=network))
+        else:
+            button("Close", lambda: None)
         card.pack_start(row, False, False, 0)
         self.stack.pack_start(card, False, False, 0)
         self.cards.append(card)
         self.window.show_all()
-        GLib.timeout_add_seconds(SECONDS, self.close, card)
+        if not network:
+            GLib.timeout_add_seconds(SECONDS, self.close, card)
         if event["sound"] and time.monotonic() - self.last_sound > 3:
             self.last_sound = time.monotonic()
             Thread(target=subprocess.run, args=(["pw-play", SOUND],), kwargs={"timeout": 10}, daemon=True).start()

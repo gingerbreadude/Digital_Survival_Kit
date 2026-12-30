@@ -1,0 +1,328 @@
+#!/usr/bin/python3 -I
+"""The kit's HTTPS: which certificate it uses, and what happens when one ends. Runs as root.
+
+given  a certificate from outside, trusted by phones. When it ends and no new one arrives, the kit switches to its own.
+own    a certificate the kit makes and renews by itself, without internet. People can install it once so their device trusts it.
+off    no HTTPS. The plain pages always work, whatever is chosen here.
+By hand: sudo kit-https              shows the state
+         sudo kit-https own|given|off
+         sudo kit-cert < file.pem    installs a certificate and its key
+"""
+import fcntl
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(os.environ.get("KIT_HTTPS_ROOT", "/"))
+TLS, OWN, NAME = ROOT / "etc/nginx/kit-tls", ROOT / "var/lib/kit-https", ROOT / "etc/kit-mesh/host"
+CONF, TRUST = ROOT / "etc/nginx/conf.d", ROOT / "var/www/survival-kit/trust"
+DNS = ROOT / "etc/NetworkManager/dnsmasq-shared.d"
+HOTSPOT = ROOT / "etc/survival-kit/hotspot-dns.conf"      # The hotspot that the installer sets up has its own name server
+REQUEST = Path(os.environ.get("KIT_HTTPS_REQUEST", "/run/kit-mesh/https-request.json"))
+RESULT = Path(os.environ.get("KIT_HTTPS_RESULT", "/run/kit-https/result.json"))
+NGINX = os.environ.get("KIT_HTTPS_NGINX", "nginx")
+PATHS = {"PATH": "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+SANE = 1798000000                                    # December 2026. An older clock is wrong, so nothing is judged by it
+DAY = 86400
+PRIVATE = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8", "fc00::/7")
+FILES = {"tls.conf": """listen 443 ssl;
+listen [::]:443 ssl;
+ssl_certificate /etc/nginx/kit-tls/cert.pem;
+ssl_certificate_key /etc/nginx/kit-tls/key.pem;
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_session_cache shared:kit:2m;
+""", "kit-ntfy-tls.conf": """server {
+    listen 8443 ssl;
+    listen [::]:8443 ssl;
+    ssl_certificate /etc/nginx/kit-tls/cert.pem;
+    ssl_certificate_key /etc/nginx/kit-tls/key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    location / {
+        proxy_pass http://127.0.0.1:8093;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+""", "kit-library-tls.conf": """server {
+    listen 8444 ssl;
+    listen [::]:8444 ssl;
+    ssl_certificate /etc/nginx/kit-tls/cert.pem;
+    ssl_certificate_key /etc/nginx/kit-tls/key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+    }
+}
+"""}
+
+
+def run(*words, text=None):
+    return subprocess.run(words, input=text, capture_output=True, text=True, env=PATHS, timeout=60)
+
+
+def must(*words):
+    done = run(*words)
+    if done.returncode:
+        sys.exit("The certificate could not be made: " + done.stderr.strip()[-300:])
+    return done.stdout
+
+
+def put(path, data, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    draft = path.with_name("." + path.name + ".new")
+    with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.chmod(draft, mode)
+    draft.replace(path)
+
+
+def read(path):
+    try:
+        return path.read_text()
+    except OSError:
+        return ""
+
+
+def facts(path):
+    """What a certificate says, or None."""
+    done = run("openssl", "x509", "-in", str(path), "-noout", "-enddate", "-issuer", "-fingerprint", "-sha256", "-nameopt", "sep_comma_plus,utf8", "-dateopt", "iso_8601")
+    if done.returncode:
+        return None
+    end = re.search(r"notAfter=(\S+) (\S+)Z", done.stdout)
+    maker = re.search(r"issuer=.*?(?:O ?= ?([^,+]+)|CN ?= ?([^,+]+))", done.stdout)
+    import calendar
+    return {"expires": calendar.timegm(time.strptime(end[1] + " " + end[2], "%Y-%m-%d %H:%M:%S")), "maker": ((maker[1] or maker[2]) if maker else "").strip(),
+            "print": re.search(r"Fingerprint=([0-9A-F:]+)", done.stdout)[1]}
+
+
+def fits(path, host):
+    return bool(host) and "does match" in run("openssl", "x509", "-in", str(path), "-noout", "-checkhost", host).stdout
+
+
+def host():
+    name = read(NAME).strip().lower()
+    return name if re.fullmatch(r"(?=.{1,200}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]", name) else ""
+
+
+# The kit's own certificate -------------------------------------------------
+def names():
+    me = re.sub(r"[^a-z0-9-]", "", os.environ.get("KIT_HTTPS_HOSTNAME", socket.gethostname()).lower())[:60] or "survival-kit"
+    return list(dict.fromkeys([n for n in (host(), me + ".local", "survival-kit.local", "survival-kit.home.arpa", me, "survival-kit", "localhost") if n]))
+
+
+def addresses():
+    found = ["127.0.0.1", "10.42.0.1", "192.168.42.1"] + re.findall(r"inet6? ([0-9a-f.:]+)/", os.environ.get("KIT_HTTPS_ADDRESSES") or run("ip", "-o", "addr", "show", "scope", "global").stdout)
+    return sorted({a for a in found if any(ipaddress.ip_address(a) in ipaddress.ip_network(n) for n in PRIVATE)})
+
+
+def own():
+    """Makes or renews what is needed. The part people install lasts ten years and only works for this kit's names and private addresses."""
+    OWN.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(OWN, 0o700)
+    ca, leaf, state = OWN / "ca.pem", OWN / "leaf.pem", json.loads(read(OWN / "state.json") or "{}")
+    wanted, now = names(), time.time()
+    root = facts(ca)
+    if not root or not set(wanted) <= set(state.get("allowed", [])) or root["expires"] < now + 400 * DAY:
+        allowed = [f"permitted;DNS.{i} = {n}" for i, n in enumerate(wanted)] + [f"permitted;IP.{i} = {n.network_address}/{n.netmask}" for i, n in enumerate(map(ipaddress.ip_network, PRIVATE))]
+        put(OWN / "ca.cnf", "[req]\ndistinguished_name = dn\nx509_extensions = ca\nprompt = no\n[dn]\nCN = Survival Kit own certificate\n[ca]\nbasicConstraints = critical, CA:TRUE, pathlen:0\n"
+            "keyUsage = critical, keyCertSign, cRLSign\nsubjectKeyIdentifier = hash\nnameConstraints = critical, @only\n[only]\n" + "\n".join(allowed) + "\n", 0o600)
+        must("openssl", "req", "-x509", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-sha256", "-days", "3650", "-config", str(OWN / "ca.cnf"), "-keyout", str(OWN / "ca.key"), "-out", str(ca))
+        state = {"allowed": wanted}
+    have = facts(leaf)
+    cover = [wanted, addresses()]
+    if not have or state.get("cover") != cover or have["expires"] < now + 60 * DAY:
+        sans = ", ".join(["DNS:" + n for n in cover[0]] + ["IP:" + a for a in cover[1]])
+        put(OWN / "leaf.cnf", f"basicConstraints = critical, CA:FALSE\nkeyUsage = critical, digitalSignature\nextendedKeyUsage = serverAuth\nsubjectAltName = {sans}\nsubjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n", 0o600)
+        must("openssl", "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-sha256", "-subj", "/CN=" + wanted[0][:60], "-keyout", str(OWN / "leaf.key"), "-out", str(OWN / "leaf.csr"))
+        must("openssl", "x509", "-req", "-in", str(OWN / "leaf.csr"), "-CA", str(ca), "-CAkey", str(OWN / "ca.key"), "-days", "397", "-sha256", "-extfile", str(OWN / "leaf.cnf"), "-out", str(leaf))
+        state["cover"] = cover
+        put(OWN / "state.json", json.dumps(state), 0o600)
+    return leaf, OWN / "leaf.key", ca
+
+
+# Choosing ------------------------------------------------------------------
+def info():
+    try:
+        return json.loads(read(TLS / "info.json") or "{}")
+    except ValueError:
+        return {}
+
+
+def settle(prefer=None):
+    """Puts the right certificate in use. If nginx refuses, everything goes back to how it was."""
+    was, given = info(), TLS / "given"
+    if not (given / "cert.pem").exists() and (TLS / "cert.pem").exists() and was.get("kind", "given") == "given":      # From before this tool
+        put(given / "cert.pem", read(TLS / "cert.pem"))
+        put(given / "key.pem", read(TLS / "key.pem"), 0o600)
+    about = facts(given / "cert.pem") if (given / "cert.pem").exists() else None
+    prefer = prefer or was.get("prefer") or ("given" if about else "off")
+    good = bool(about) and about["expires"] > time.time() + 3600 and fits(given / "cert.pem", host())
+    kind = "off" if prefer == "off" else "given" if prefer == "given" and good else "own"
+    if kind == "given":
+        cert, key, ca = given / "cert.pem", given / "key.pem", None
+    elif kind == "own":
+        cert, key, ca = own()
+    now = facts(cert) if kind != "off" else None
+    word = {"host": host() or (names()[1] if kind == "own" else ""), "name": host(), "expires": now["expires"] if now else 0, "kind": kind, "prefer": prefer,
+            "given": about and {"expires": about["expires"], "maker": about["maker"][:60], "fits": fits(given / "cert.pem", host())}}
+    wanted = {TLS / "info.json": (json.dumps(word) + "\n", 0o644)}
+    if kind != "off":
+        wanted.update({TLS / "cert.pem": (read(cert), 0o644), TLS / "key.pem": (read(key), 0o600), TLS / "tls.conf": (FILES["tls.conf"], 0o644),
+                       CONF / "kit-ntfy-tls.conf": (FILES["kit-ntfy-tls.conf"], 0o644), CONF / "kit-library-tls.conf": (FILES["kit-library-tls.conf"], 0o644)})
+    unwanted = [TLS / "tls.conf", CONF / "kit-ntfy-tls.conf", CONF / "kit-library-tls.conf"] if kind == "off" else []
+    before = {p: read(p) if p.exists() else None for p in [*wanted, *unwanted]}
+    changed = any(before[p] != text for p, (text, _) in wanted.items() if p.name != "info.json") or any(before[p] is not None for p in unwanted)
+    for path, (text, mode) in wanted.items():
+        if before[path] != text:
+            put(path, text, mode)
+    for path in unwanted:
+        path.unlink(missing_ok=True)
+    if changed:
+        if run(*NGINX.split(), "-t").returncode:
+            for path, text in before.items():
+                path.unlink(missing_ok=True) if text is None else put(path, text, 0o600 if path.name == "key.pem" else 0o644)
+            sys.exit("REFUSED: nginx did not accept it. The previous setup was put back.")
+        run(*NGINX.split(), "-s", "reload")
+    TRUST.mkdir(mode=0o755, parents=True, exist_ok=True)
+    public = {**word, "names": names(), "print": ""}
+    if (OWN / "ca.pem").exists():
+        put(TRUST / "kit.crt", read(OWN / "ca.pem"))
+        public["print"] = facts(OWN / "ca.pem")["print"]
+    if read(TRUST / "info.json") != json.dumps(public):
+        put(TRUST / "info.json", json.dumps(public))
+    return word
+
+
+def give(pem, private=False):
+    """Checks a certificate and its key before keeping them."""
+    if not host():
+        sys.exit("Set the kit's name first, on the kit's HTTPS page or with: echo kit.example.net | sudo tee /etc/kit-mesh/host")
+    with tempfile.TemporaryDirectory(dir=os.environ.get("KIT_HTTPS_TMP", "/run")) as box:
+        cert, key = Path(box) / "cert.pem", Path(box) / "key.pem"
+        put(cert, "\n".join(re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.S)) + "\n", 0o600)
+        put(key, "\n".join(re.findall(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", pem, re.S)[:1]) + "\n", 0o600)
+        about = facts(cert)
+        if not about or about["expires"] < time.time() + DAY:
+            sys.exit("REFUSED: no certificate, or it ends within a day.")
+        if not fits(cert, host()):
+            sys.exit(f"REFUSED: the certificate is not for {host()}.")
+        mine = run("openssl", "pkey", "-in", str(key), "-pubout", "-passin", "pass:").stdout
+        if not mine or mine != run("openssl", "x509", "-in", str(cert), "-noout", "-pubkey").stdout:
+            sys.exit("REFUSED: the key does not belong to the certificate.")
+        if not private and run("openssl", "verify", "-untrusted", str(cert), str(cert)).returncode:
+            sys.exit("REFUSED: phones would not trust this certificate.")
+        old = {n: read(TLS / "given" / n) for n in ("cert.pem", "key.pem")}
+        put(TLS / "given/cert.pem", read(cert))
+        put(TLS / "given/key.pem", read(key), 0o600)
+    prefer = info().get("prefer")
+    try:
+        return settle("own" if prefer == "own" else "given")
+    except SystemExit:
+        for name, text in old.items():
+            put(TLS / "given" / name, text, 0o600 if name == "key.pem" else 0o644) if text else (TLS / "given" / name).unlink(missing_ok=True)
+        raise
+
+
+def rename(name):
+    before = read(NAME)
+    if name:
+        put(NAME, name.strip().lower() + "\n")
+        if not host():
+            put(NAME, before) if before else NAME.unlink(missing_ok=True)
+            sys.exit("REFUSED: that is not a full name. Use one like kit.example.net.")
+    else:
+        NAME.unlink(missing_ok=True)
+    if DNS.is_dir():                                  # Takes effect when the hotspot next starts
+        if name:
+            put(DNS / "kit-host.conf", f"# The kit answers to its HTTPS name on its own Wi-Fi\naddress=/{host()}/10.42.0.1\nlocal=/{host()}/\n")
+        else:
+            (DNS / "kit-host.conf").unlink(missing_ok=True)
+    if HOTSPOT.is_file():
+        lines = read(HOTSPOT).splitlines()
+        if "# The kit's HTTPS name" in lines:
+            at = lines.index("# The kit's HTTPS name")
+            del lines[at:at + 2]
+        address = next((m[1] for m in (re.match(r"host-record=survival-kit\.home\.arpa,([0-9.]+)$", line) for line in lines) if m), "192.168.42.1")
+        put(HOTSPOT, "\n".join(lines + (["# The kit's HTTPS name", f"host-record={host()},{address}"] if host() else [])) + "\n")
+        if ROOT == Path("/"):
+            run("systemctl", "try-restart", "kit-hotspot-dns")
+    if before.strip().lower() != host() and ROOT == Path("/"):
+        run("systemctl", "try-restart", "survival-kit-radio")      # It accepts only names it knows
+
+
+def show(word):
+    when = time.strftime("%Y-%m-%d", time.gmtime(word["expires"]))
+    print({"off": "HTTPS is off.", "given": f"HTTPS is on: https://{word['host']}/ until {when}", "own": f"HTTPS uses the kit's own certificate, which the kit renews by itself. Addresses: {', '.join(names()[:3])}"}[word["kind"]])
+    if word["prefer"] == "given" and word["kind"] == "own":
+        print("The certificate it was given has ended, or is for another name. A new one takes over as soon as it arrives.")
+
+
+def main(word):
+    OWN.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(OWN / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if word == "check":
+            if time.time() > SANE:
+                settle()
+        elif word == "give":
+            state = give(sys.stdin.read(65536))
+            show(state)
+            if state["kind"] != "given":
+                print("It is saved, but the kit is set to use its own certificate.")
+        elif word in ("own", "given", "off"):
+            show(settle(word))
+        elif word == "set":
+            try:
+                with open(os.open(REQUEST, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
+                    wanted = json.loads(stream.read(100000))
+                action = wanted["action"]
+            except (OSError, ValueError, TypeError, KeyError):
+                sys.exit("That choice is not valid.")
+            if action in ("own", "given", "off"):
+                settle(action)
+            elif action == "name":
+                rename(str(wanted.get("name", ""))[:200])
+                settle()
+            elif action == "upload":
+                give(str(wanted.get("pem", ""))[:65536], wanted.get("private") is True)
+            elif action == "renew":                   # A fresh own certificate: everyone installs it again
+                shutil.rmtree(OWN / "old", ignore_errors=True)
+                for name in ("ca.pem", "ca.key", "leaf.pem", "leaf.key", "state.json"):
+                    (OWN / name).unlink(missing_ok=True)
+                own()
+                settle()
+            else:
+                sys.exit("That choice is not valid.")
+        elif word == "show":
+            show(info() or {"kind": "off", "prefer": "off", "expires": 0, "host": ""})
+        else:
+            sys.exit(__doc__)
+
+
+def said(word):
+    """The Messages service shows the reason when it asked for something that was refused."""
+    try:
+        main(word)
+    except SystemExit as stop:
+        if word == "set" and isinstance(stop.code, str):
+            put(RESULT, json.dumps({"said": stop.code.removeprefix("REFUSED: ")}))
+        raise
+
+
+if __name__ == "__main__":
+    said(sys.argv[1] if len(sys.argv) == 2 else "show" if len(sys.argv) == 1 else "")

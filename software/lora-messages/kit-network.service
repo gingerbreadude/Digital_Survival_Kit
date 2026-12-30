@@ -1,0 +1,7 @@
+[Unit]
+Description=Survival Kit network choice
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-network set
+TimeoutStartSec=60

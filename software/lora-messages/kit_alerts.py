@@ -18,6 +18,7 @@ class Alerts:
     def __init__(self, setting, set_setting):
         self.setting, self.set_setting = setting, set_setting
         self.lock, self.clients = Lock(), []
+        self.dismiss = lambda key: None      # A network popup was closed
 
     # Choices ---------------------------------------------------------------
     def choices(self):
@@ -92,7 +93,7 @@ class Alerts:
             return False
 
     def listen(self, client):
-        """The popup's buttons send {"mute": minutes} or {"off": key}."""
+        """The popup's buttons send {"mute": minutes}, {"off": key} or {"dismiss": network}."""
         try:
             with client, client.makefile("r", encoding="utf-8") as lines:
                 for line in lines:
@@ -100,6 +101,8 @@ class Alerts:
                         request = json.loads(line[:300])
                         if "mute" in request:
                             self.change("mute", request["mute"])
+                        elif request.get("dismiss"):
+                            self.dismiss(request["dismiss"])
                         elif request.get("off"):
                             self.change(str(request["off"]), False)
                     except (ValueError, TypeError, AttributeError):
