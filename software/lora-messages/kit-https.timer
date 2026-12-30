@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the Survival Kit certificate twice a day
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=12h
+
+[Install]
+WantedBy=timers.target

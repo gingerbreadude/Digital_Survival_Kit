@@ -62,9 +62,18 @@ For additional read-only checks, run `python3 tests/service-checks.py` from the 
 
 If installation fails, preserve the error output. An interrupted run on the approved media can resume using its protected progress marker. Do not remove guards to install over an unrelated kit. Dependency packages and some Python dependencies are resolved at install time; installed versions are recorded in `/var/lib/survival-kit-bootstrap/`. This is not a completely locked operating-system image.
 
-## Add LoRa messages (optional)
+## Add Messages and the new pages (optional)
 
-With a Meshtastic radio, the kit can send and receive text messages without internet. Install the [LoRa messages add-on](../software/lora-messages/README.md) after the steps above.
+Install the [Messages add-on](../software/lora-messages/README.md) after the steps above. With a Meshtastic or MeshCore radio, the kit can send and receive text messages without internet.
+
+It is also worth installing without a LoRa radio. It adds:
+
+- a homepage and administration page grouped by task, and the full kit guide with a part for everyone and a part for admins
+- a choice for each network the kit joins: serve the kit's pages there, or only use the connection
+- Quick connect codes to print, and HTTPS with the kit's own certificate or yours
+- a fix for the **Downloads** page. In the base software, that page misses two files, so it cannot show progress
+
+To receive LoRa messages with the RTL-SDR as well, install the [SDR listening add-on](../software/sdr-lora/README.md) last.
 
 ## Use and load content
 

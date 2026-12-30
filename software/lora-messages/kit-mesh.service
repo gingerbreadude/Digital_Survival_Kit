@@ -11,6 +11,7 @@ StateDirectoryMode=0700
 RuntimeDirectory=kit-mesh kit-mesh-desktop
 RuntimeDirectoryMode=0750
 UMask=0077
+Environment=TMPDIR=/var/lib/kit-mesh
 ExecStart=/opt/kit-mesh/venv/bin/python /opt/kit-mesh/kit-mesh.py
 Restart=always
 RestartSec=5

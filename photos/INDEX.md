@@ -12,6 +12,9 @@ The JPEGs included in this repository are metadata-clean copies; original files 
 | [external-power-connector.jpg](hardware/external-power-connector.jpg) | Connector layout | External connector with the builder's charging/output labels. Circuit ratings remain to be verified. |
 | [dashboard-home.jpg](screenshots/dashboard-home.jpg) | Software / README features | Local dashboard home screen with links to kit services. |
 | [offline-video-library.jpg](screenshots/offline-video-library.jpg) | Offline content | Offline video-library interface. Media files are not included in the release. |
+| [homepage-with-messages.jpg](screenshots/homepage-with-messages.jpg) | README features | Homepage with the Messages add-on. |
+| [lora-messages.jpg](screenshots/lora-messages.jpg) | README features | Messages page with made-up radios and messages. |
+| [kit-administration.jpg](screenshots/kit-administration.jpg) | README features | Kit Administration with the Messages add-on, on a test copy with a made-up radio and no GPS. |
 | [clock-and-time-sources.jpg](screenshots/clock-and-time-sources.jpg) | GNSS and time | Clock interface displaying GNSS/PPS source status at capture time; the screenshot does not measure clock accuracy. |
 
 Photo chronology and final-build correspondence are not established as an assembly sequence. Photographed labels and screen status are evidence of what was displayed, not independent verification of electrical ratings, endurance, or service behavior. Original photographic contributions are CC BY 4.0, credited to **gingerbreadude**. Third-party content visible within screenshots and photographs retains its own rights; see the project licensing notice.

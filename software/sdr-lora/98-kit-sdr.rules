@@ -1,0 +1,2 @@
+# Lets the Messages service listen for LoRa with the RTL2838 receiver, next to the radio page's own user.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", RUN+="/usr/bin/setfacl -m u:kit-mesh:rw $env{DEVNAME}"

@@ -11,6 +11,8 @@
   // Private channels and direct messages start on; public channels start off.
   const wants = key => choices.on[key] ?? !key.startsWith("pub:");
 
+  let trust = false;                                                      // The kit uses its own certificate, which people can install
+  fetch("/trust/info.json", {cache:"no-store"}).then(r => r.ok ? r.json() : {}).then(info => { trust = info.kind === "own"; }).catch(() => {});
   function chime() {
     if (!choices.sound || Date.now() - lastSound < 3000) return;
     lastSound = Date.now();
@@ -99,8 +101,9 @@
       : canNotify && Notification.permission === "granted" ? (android ? "Alerts work while you are looking at this page. Android stops them when you leave the browser, so use the ntfy app below for those." : "Alerts appear while this page is open, even behind other windows.")
       : "Alerts show inside this page while it is open.";
     const secure = $("device-secure");
-    secure.hidden = window.isSecureContext || !push.host;
-    if (push.host) secure.querySelector("a").href = "https://" + push.host + "/mesh/";
+    secure.hidden = window.isSecureContext || !push.host && !trust;
+    if (!push.host) secure.querySelector("a").href = "/trust/";
+    else secure.querySelector("a").href = "https://" + push.host + "/mesh/";
     $("device-list").replaceChildren(...[...push.topics.map(t => [t.conv, t.name + (t.public ? " (public)" : ""), wants(t.conv)]), ["sound", "Play a sound", choices.sound]].map(([key, name, on]) => {
       const label = document.createElement("label"), box = document.createElement("input");
       box.type = "checkbox"; box.checked = on;

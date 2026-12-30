@@ -1,4 +1,6 @@
 wheels/
 pkgs/
-static/ntfy.apk
+firmware/
+apps/
+READY
 __pycache__/

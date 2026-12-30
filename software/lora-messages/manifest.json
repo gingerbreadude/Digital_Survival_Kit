@@ -1,0 +1,73 @@
+{
+ "meshtastic": {
+  "version": "2.7.26",
+  "v4": [
+   [
+    "0x0",
+    "firmware-heltec-v4-2.7.26.54e0d8d.factory.bin",
+    "2f8385e4167c6598fcdf6140dfe6ae6efd66f46ec8a34ffca67b55257266ebe2"
+   ],
+   [
+    "0x650000",
+    "mt-esp32s3-ota.bin",
+    "3e62c5451afda604bac372444f058fc689dd588a87772ad4be90c228e04c1995"
+   ],
+   [
+    "0xc90000",
+    "littlefs-heltec-v4-2.7.26.54e0d8d.bin",
+    "9cbe64c3646471ce60444048bc1deeffe28ac0caf6b7f98b46343c29c1389d82"
+   ]
+  ],
+  "r8": [
+   [
+    "0x0",
+    "firmware-heltec-v4-r8-oled-2.7.26.54e0d8d.factory.bin",
+    "dc3997a56730d84f175983b33c4105b76ca8f1da37e8954542e244680750564a"
+   ],
+   [
+    "0x650000",
+    "mt-esp32s3-ota.bin",
+    "3e62c5451afda604bac372444f058fc689dd588a87772ad4be90c228e04c1995"
+   ],
+   [
+    "0xc90000",
+    "littlefs-heltec-v4-r8-oled-2.7.26.54e0d8d.bin",
+    "b97bbb8df81310c0b5175c6d765edf317be0887fec99b90e2c930f555bb70bd7"
+   ]
+  ]
+ },
+ "meshcore": {
+  "version": "1.19.0",
+  "v4": [
+   [
+    "0x10000",
+    "heltec_v4_companion_radio_ble-v1.19.0-a292187.bin",
+    "271faa8fafc075193054697aa982db2592937ec3d4f9c4194bd44aa9e3643c8a"
+   ]
+  ],
+  "r8": [
+   [
+    "0x10000",
+    "heltec_v4_r8_companion_radio_ble-v1.19.0-a292187.bin",
+    "ba8d0ea42dc4ab6bbcb3cd8710e6573bbf5e32ff9455015aee32b4beb1ffecfc"
+   ]
+  ]
+ },
+ "meshcore_usb": {
+  "version": "1.19.0",
+  "v4": [
+   [
+    "0x0",
+    "heltec_v4_companion_radio_usb-v1.19.0-a292187-merged.bin",
+    "e5dc6314bd8d6e85ce2d06a04b82c45e642f7badfc9a00f6de9eb9fcc616af23"
+   ]
+  ],
+  "r8": [
+   [
+    "0x0",
+    "heltec_v4_r8_companion_radio_usb-v1.19.0-a292187-merged.bin",
+    "68b4faa90b2701b96fbd6c0c7bb6a155d423a0d53e6ea53f2716c1334609e0b3"
+   ]
+  ]
+ }
+}

@@ -1,0 +1,43 @@
+<section><h2 id="admin-fix">Something is not working</h2><p>Open a terminal on the kit, or connect with SSH. Then work down this list. The first three steps only look and change nothing.</p><ol><li><strong>See what failed.</strong> <code>0 loaded units listed</code> means every program started.<pre><code>systemctl --failed --no-pager</code></pre></li><li><strong>Check space, heat, and power.</strong> A full disk stops many things. <code>throttled=0x0</code> means the power supply and temperature are fine.<pre><code>df -h /
+vcgencmd measure_temp
+vcgencmd get_throttled</code></pre></li><li><strong>Read what the program says.</strong> Find its name under Programs on the kit, and use it in place of kit-mesh.<pre><code>sudo journalctl -u kit-mesh -n 50 --no-pager</code></pre></li><li><strong>Restart that program.</strong><pre><code>sudo systemctl restart kit-mesh</code></pre></li><li><strong>Restart the kit</strong> if that did not help. Finish recordings and downloads first.<pre><code>sudo reboot</code></pre></li></ol>
+<table><thead><tr><th>Problem</th><th>Try this</th></tr></thead><tbody>
+<tr><td>No page opens at all</td><td><code>sudo nginx -t</code>, and if it succeeds, <code>sudo systemctl restart nginx</code></td></tr>
+<tr><td>Pages open on the kit but not on a network</td><td>The network is closed to the kit’s pages. <code>sudo kit-network</code> shows it, and <code>sudo kit-network serve</code> opens it.</td></tr>
+<tr><td>Browsers warn about the certificate</td><td><code>sudo kit-https</code> shows which one is in use. If it is the kit’s own, see <a href="/trust/">Secure connection</a>.</td></tr>
+<tr><td>Messages do not send or arrive</td><td>Check the radio under <a href="/manager/mesh/#radios">Radios</a>, then <code>lsusb</code>, then restart kit-mesh.</td></tr>
+<tr><td>No sound from the radio page</td><td>Restart survival-kit-radio. The receiver starts off.</td></tr>
+<tr><td>No position, or the wrong time</td><td><code>chronyc sources</code> marks the active source with *. GPS needs a clear view of the sky. Then restart kit-gps-position.</td></tr>
+<tr><td>Forgot the Kit Administration password</td><td>At the kit’s own keyboard: <code>sudo kit-admin-reset-password</code></td></tr>
+</tbody></table></section>
+<section><h2 id="admin-commands">Useful commands</h2><p>Commands with sudo ask for your password. Every command here only looks, unless it says otherwise.</p>
+<h3>The kit</h3><pre><code>kit-help                       # This guide in the terminal, even with the website down
+uptime                         # How long it has been on, and how busy it is
+free -h                        # Memory
+df -h /                        # Free space
+sudo du -xh --max-depth=2 /srv /var | sort -h | tail -15    # What takes the space
+timedatectl                    # Clock and time zone
+lsusb                          # What is plugged in by USB</code></pre>
+<h3>Programs and logs</h3><pre><code>systemctl --failed --no-pager
+systemctl status kit-mesh --no-pager
+sudo journalctl -u kit-mesh -n 50 --no-pager     # The last 50 lines
+sudo journalctl -u kit-mesh -f                   # Live. Ctrl+C stops it
+sudo journalctl -b -p err --no-pager -n 30       # Errors since the kit started
+sudo systemctl restart kit-mesh                  # CHANGES: restarts one program</code></pre>
+<h3>Networks</h3><pre><code>ip -br addr                                      # The kit’s addresses
+nmcli -f NAME,TYPE,DEVICE con show --active      # What it is connected to
+sudo kit-network                                 # Who can open the kit
+sudo kit-network serve                           # CHANGES: opens the kit to the connected networks</code></pre>
+<h3>HTTPS</h3><pre><code>sudo kit-https                                   # Which certificate is in use, and until when
+sudo kit-https check                             # CHANGES: checks it now, and switches if it has ended
+sudo kit-https own                               # CHANGES: uses the kit’s own certificate
+sudo kit-https given                             # CHANGES: goes back to the one from outside
+sudo kit-cert &lt; file.pem                         # CHANGES: adds or renews a certificate with its key</code></pre>
+<h3>Time and GPS</h3><pre><code>chronyc sources                                  # * marks the active time source
+chronyc tracking                                 # How exact the clock is</code></pre>
+<h3>Turn off or restart</h3><pre><code>sudo reboot                                      # CHANGES: restarts the kit
+sudo poweroff                                    # CHANGES: wait for the light before you unplug it</code></pre></section>
+<section><h2 id="admin-services">Programs on the kit</h2><p>Use these names with <code>systemctl</code> and <code>journalctl</code>.</p><table><thead><tr><th>What</th><th>Name</th></tr></thead><tbody>
+<tr><td>Every web page</td><td><code>nginx</code></td></tr><tr><td>Messages, LoRa radios, and the bot</td><td><code>kit-mesh</code></td></tr><tr><td>Message board</td><td><code>kit-board</code></td></tr><tr><td>Radio receiver</td><td><code>survival-kit-radio</code></td></tr><tr><td>Library</td><td><code>kiwix</code></td></tr><tr><td>Videos</td><td><code>kit-video</code></td></tr><tr><td>Map downloads</td><td><code>kit-map-admin</code></td></tr><tr><td>Download list</td><td><code>kit-downloads</code></td></tr><tr><td>GPS position and clock pages</td><td><code>kit-gps-position</code>, <code>kit-clock</code></td></tr><tr><td>Kit Health page</td><td><code>kit-health</code></td></tr><tr><td>Alerts for phones</td><td><code>ntfy</code></td></tr><tr><td>Who can open the kit</td><td><code>kit-network</code></td></tr><tr><td>Certificate check, twice a day</td><td><code>kit-https.timer</code></td></tr></tbody></table></section>
+<section><h2 id="admin-settings">Where each setting is</h2><table><thead><tr><th>To change</th><th>Open</th></tr></thead><tbody>
+<tr><td>Who can open the kit, and on which networks</td><td><a href="/manager/network/">Networks</a></td></tr><tr><td>The kit’s name and certificate</td><td><a href="/manager/https/">HTTPS certificate</a></td></tr><tr><td>QR codes for joining</td><td><a href="/manager/connect/">Quick connect</a></td></tr><tr><td>Access codes and private channels</td><td><a href="/manager/mesh/#channels">Channels &amp; codes</a></td></tr><tr><td>LoRa radios</td><td><a href="/manager/mesh/#radios">Radios</a></td></tr><tr><td>Maps and topo sheets</td><td><a href="/manager/maps/">Maps &amp; topo sheets</a></td></tr><tr><td>Library</td><td><a href="/manager/archives/">Add to the library</a>, <a href="/manager/library/">Choose the library archive</a></td></tr><tr><td>Videos</td><td><a href="/manager/videos/">Manage videos</a></td></tr><tr><td>Downloads in progress</td><td><a href="/manager/downloads/">Downloads</a></td></tr><tr><td>Backups and rebuilding</td><td><a href="/manager/wiki/recovery.html">Back up &amp; rebuild</a></td></tr></tbody></table></section>

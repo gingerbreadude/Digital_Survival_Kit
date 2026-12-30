@@ -25,7 +25,7 @@ def tls():
     """The kit's HTTPS name and certificate end date, or None when HTTPS is not set up or has run out."""
     try:
         info = json.loads(TLS.read_text())
-        return {"host": str(info["host"]), "expires": int(info["expires"])} if info["expires"] > time.time() else None
+        return {"host": str(info["host"]), "expires": int(info["expires"])} if info["expires"] > time.time() and info.get("kind") != "own" else None      # Phone apps refuse the kit's own certificate
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -61,7 +61,7 @@ class Push:
             found.append({"conv": "dm", "name": "Direct messages", "public": False, "topic": self.topic("dm:")})
         info = tls()
         return {"ready": self.ready(), "topics": found, "host": info and info["host"], "port": TLS_PORT if info else PORT,
-                "app": (Path(__file__).parent / "static/ntfy.apk").exists()}
+                "app": (Path(__file__).parent / "apps/ntfy.apk").exists()}
 
     def message(self, conv, name, body):
         where = "Direct message" if conv.startswith("dm:") else conv[4:]

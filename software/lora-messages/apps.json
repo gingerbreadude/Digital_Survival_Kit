@@ -1,0 +1,50 @@
+[
+ {
+  "id": "d400f8b824ad92d9",
+  "package": "com.geeksville.mesh",
+  "version": "2.8.6 (29323766) foss",
+  "size": 68088202,
+  "sha256": "d400f8b824ad92d9aef1ca791482144631499ddba513e8059f91aadc44308a86",
+  "signer": [
+   "a93b456568c175db0800a09f06777f892d812432adb8a3df73bc3e7f06c80c6d"
+  ],
+  "file": "meshtastic.apk",
+  "name": "Meshtastic",
+  "about": "For radios that run Meshtastic, like the kit’s",
+  "source": "github.com/meshtastic/Meshtastic-Android/releases",
+  "repo": "meshtastic/Meshtastic-Android",
+  "asset": "(foss|fdroid)-universal-release\\.apk$"
+ },
+ {
+  "id": "a7f68ca5ceb1f664",
+  "package": "com.meshcore.meshcore_open",
+  "version": "99.0.6",
+  "size": 270767002,
+  "sha256": "a7f68ca5ceb1f66403c0420f8964dff4122043d5be55797162f81902e4091b80",
+  "signer": [
+   "d99986be892a0c690c00e3036495212904078def7f6ed89a2c309a375ea3c5d0"
+  ],
+  "file": "meshcore.apk",
+  "name": "MeshCore Open",
+  "about": "For radios that run MeshCore. An open-source app that is still in testing",
+  "source": "github.com/zjs81/meshcore-open/releases",
+  "repo": "zjs81/meshcore-open",
+  "asset": "\\.apk$"
+ },
+ {
+  "id": "86c3d896608696f7",
+  "package": "io.heckel.ntfy",
+  "version": "1.26.0",
+  "size": 9785122,
+  "sha256": "86c3d896608696f7d5d563e36a3d3570bc2972a2a5fbb389092442e53702d275",
+  "signer": [
+   "6e145d7ae685eff75468e5067e03a6c3645453343e4e181dac8b6b17ff67489d"
+  ],
+  "file": "ntfy.apk",
+  "name": "ntfy",
+  "about": "Message alerts from this kit while its page is closed",
+  "source": "github.com/binwiederhier/ntfy-android/releases",
+  "repo": "binwiederhier/ntfy-android",
+  "asset": "fdroid-release\\.apk$"
+ }
+]

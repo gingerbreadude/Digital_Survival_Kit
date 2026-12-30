@@ -1,0 +1,8 @@
+#!/bin/sh
+# The admin guide in the terminal. Works when the website is down. A word jumps to the first place it appears.
+F=/var/www/survival-kit/kit-admin/wiki/Admin-Guide.md
+[ -r "$F" ] || { echo "The admin guide is not installed."; exit 1; }
+[ -t 1 ] || exec cat "$F"
+echo "Space: next page   /word: find   n: find next   q: close"; sleep 1
+[ -n "$1" ] && exec less -i -p "$1" "$F"
+exec less -i "$F"

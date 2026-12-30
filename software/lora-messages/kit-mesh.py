@@ -1,4 +1,4 @@
-"""Survival Kit Messages: LoRa text messaging through a Meshtastic radio on USB, Wi-Fi or Bluetooth."""
+"""Survival Kit Messages: LoRa text messaging through a Meshtastic radio on USB, Wi-Fi or Bluetooth, and a MeshCore radio on USB."""
 from base64 import b64decode, b64encode, urlsafe_b64encode
 from collections import defaultdict, deque
 from contextlib import closing
@@ -18,8 +18,8 @@ import sys
 from threading import Event, RLock, Thread
 import time
 
-from flask import Flask, Response, abort, jsonify, render_template_string, request, session, send_from_directory
-from meshtastic.protobuf import apponly_pb2, channel_pb2, config_pb2, portnums_pb2
+from flask import Flask, Response, abort, jsonify, render_template_string, request, send_file, session
+from meshtastic.protobuf import apponly_pb2, channel_pb2, config_pb2, mesh_pb2, portnums_pb2
 from meshtastic.serial_interface import SerialInterface
 from pubsub import pub
 from serial.tools.list_ports import comports
@@ -27,10 +27,16 @@ from waitress import serve
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from kit_alerts import Alerts
+from kit_apps import LARGEST, Apps
 from kit_bluetooth import Bluetooth, BluetoothInterface, NeedsPairing
 from kit_bot import Bot
+from kit_bridge import PIN, Bridge
+from kit_core import ADVERTS, TAG, Core
+from kit_flash import Flasher
 from kit_hotspot import Hotspot, NetworkInterface
+from kit_network import Https, Network
 from kit_push import Push, tls
+from kit_track import DIRECT, Tracker
 
 STATE = Path(os.environ.get("KIT_MESH_STATE", "/var/lib/kit-mesh"))
 PORTS = os.environ.get("KIT_MESH_PORTS", "/dev/kit-mesh:/dev/serial/by-id/usb-Espressif*").split(":")
@@ -94,6 +100,11 @@ def store(conv, outgoing, node, name, body, packet, status, detail=""):
     return added.lastrowid
 
 
+def set_status(message_id, status):
+    with closing(connect()) as db, db:
+        db.execute("UPDATE messages SET status=? WHERE id=? AND status='sending'", (status, message_id))
+
+
 # ---------- radio ----------
 class Radio:
     def __init__(self):
@@ -110,6 +121,9 @@ class Radio:
         self.passed = set()               # Plugged in, but not to be preferred over Bluetooth right now
         self.fails, self.looks, self.next_look, self.stopping = defaultdict(int), 0, 0, False
         self.hotspot, self.changing, self.air_note, self.join_until, self.wifi = Hotspot(), "", "", 0, {}
+        self.flashing = None              # USB radio that the flasher is using
+        self.lent = None                  # USB radio that the MeshCore side is using
+        self.on_message = lambda conv, name, text: None       # The bridge listens here
         self.bluetooth = Bluetooth()
         self.bluetooth.on_paired = self.on_paired
         self.bot = Bot(self.send, setting)
@@ -151,14 +165,17 @@ class Radio:
         if setting("radio_auto", "1") != "1":
             return []
         new = setting("radio_new", "1") == "1"
-        return self.ranked([k for k in ports if k not in self.held and (links[k]["auto"] if k in links else new)], links)
+        return self.ranked([k for k in ports if k not in self.held and k != self.lent and not links.get(k, {}).get("mesh") and (links[k]["auto"] if k in links else new)], links)
 
     def choose(self):
         """(key, port or address) of the radio to connect to now, or (None, "")."""
         ports, links = self.ports(), self.known()
+        plugged = set(ports)
+        for busy in (self.flashing, self.lent, *(k for k in ports if links.get(k, {}).get("mesh"))):
+            ports.pop(busy, None)
         with self.links_lock:
-            self.held = {k for k in self.held if k in ports or not k.startswith("usb:")}
-            self.passed &= set(ports)
+            self.held = {k for k in self.held if k in plugged or not k.startswith("usb:")}
+            self.passed &= plugged
             if self.chosen and (self.chosen not in ports if self.chosen.startswith("usb:") else self.chosen not in links):
                 self.chosen = None
             chosen = self.chosen
@@ -211,6 +228,14 @@ class Radio:
         finally:
             self.trying = None
 
+    def lend(self, key):
+        """Let the MeshCore side use a USB radio, unless this side is using it."""
+        with self.links_lock:
+            if key in (self.link, self.trying, self.flashing):
+                return False
+            self.lent = key
+            return True
+
     def failed(self, key):
         with self.links_lock:
             self.fails[key] += 1
@@ -223,11 +248,11 @@ class Radio:
 
     def should_leave(self, key):
         with self.links_lock:
-            if self.stopping or key in self.held or (self.chosen and self.chosen != key):
+            if self.stopping or key in self.held or key == self.flashing or (self.chosen and self.chosen != key):
                 return True
             if key.startswith("bt:") and not self.bluetooth_allowed():
                 return True
-            if not key.startswith("usb:") and [k for k in self.usb_ready(self.ports(), self.known()) if k not in self.passed]:
+            if not key.startswith("usb:") and [k for k in self.usb_ready(self.ports(), self.known()) if k not in self.passed and k != self.flashing]:
                 self.chosen = None             # A radio was just plugged in: USB wins
                 return True
         return False
@@ -249,7 +274,10 @@ class Radio:
 
     def session(self, key, where):
         iface, wireless = None, not key.startswith("usb:")
-        self.problem, self.trying = "Starting the radio connection", key
+        with self.links_lock:
+            if key == self.lent:
+                return
+            self.problem, self.trying = "Starting the radio connection", key
         try:
             iface = (BluetoothInterface(self.bluetooth, where) if key.startswith("bt:") else NetworkInterface(where) if wireless
                      else SerialInterface(where, timeout=30))
@@ -302,6 +330,13 @@ class Radio:
         ports, links = self.ports(), self.known()
         if key not in ports and (key.startswith("usb:") or key not in links):
             raise ValueError("That radio is not plugged in.")
+        if key == self.flashing:
+            raise ValueError("The kit is flashing that radio. Wait until it finishes.")
+        if links.get(key, {}).get("mesh") == "meshcore":
+            core.connect_to(key)
+            return
+        if links.get(key, {}).get("mesh"):
+            raise ValueError("That radio runs neither Meshtastic nor MeshCore for USB, so the kit cannot use it for messages.")
         if key.startswith("bt:") and not self.bluetooth_allowed():
             raise ValueError("Bluetooth is off. Select “Connect over Bluetooth” first.")
         if links.get(key, {}).get("broken"):
@@ -317,11 +352,16 @@ class Radio:
             self.held.add(key)
             if self.chosen == key:
                 self.chosen = None
+            if core.chosen == key:
+                core.chosen = None
         self.wake.set()
+        core.wake.set()
 
     def set_auto(self, key, on):
         if key not in self.known():
             raise ValueError("That radio is no longer remembered.")
+        if on and self.known()[key].get("mesh") not in (None, "", "meshcore"):
+            raise ValueError("That radio runs neither Meshtastic nor MeshCore for USB, so the kit cannot use it for messages.")
         self.update(key, auto=on)
         if on:
             with self.links_lock:
@@ -469,13 +509,13 @@ class Radio:
         for key in {**links, **{k: None for k in ports}}:
             link, kind = links.get(key), key.split(":")[0]
             wireless = kind != "usb"
-            state = ("connected" if key == self.link else "connecting" if key == self.trying
+            state = ("flashing" if key == self.flashing else "connected" if key in (self.link, core.link) else "connecting" if key in (self.trying, core.trying)
                      else "broken" if link and link["broken"] else "held" if key in self.held and (wireless or key in ports)
                      else "away" if not wireless and key not in ports else "waiting")
             rows.append({"key": key, "kind": kind, "can_move": key == self.link and kind != "wifi",
-                         "has_wifi": key == self.link and bool(self.iface) and self.iface.localNode.localConfig.network.wifi_enabled, "name": (link or {}).get("name") or "New radio", "known": bool(link),
+                         "has_wifi": key == self.link and bool(self.iface) and self.iface.localNode.localConfig.network.wifi_enabled, "name": (link or {}).get("name") or "New radio", "known": bool(link), "mesh": (link or {}).get("mesh", ""),
                          "auto": bool(link and link["auto"]), "last": (link or {}).get("last", 0), "state": state,
-                         "home": bool(link and home and link["node"] == home)})
+                         "home": bool(link and home and link["node"] == home) or key == setting("core_home"), "silent": core.fails.get(key, 0) >= 3})
         return sorted(rows, key=lambda r: (not r["home"], r["name"].casefold(), r["key"]))
 
     def stop(self):
@@ -588,6 +628,31 @@ class Radio:
                 node.writeConfig("lora")
             return len(plan)
 
+    def rename(self, node, name, short):
+        """Change the connected radio's own name. It saves it, announces it by radio and restarts."""
+        name, short = " ".join(name.split()), short.strip()
+        if not name or len(name.encode()) > 36 or not name.isprintable():
+            raise ValueError("Use a name of 1 to 36 plain characters. Accents and emoji take more room.")
+        if len(short.encode()) > 4 or not short.isprintable() or " " in short:
+            raise ValueError("Use a short name of up to 4 plain characters, or one emoji.")
+        with self.lock:
+            if not self.iface or self.my_id() != node:
+                raise ValueError("The connected radio changed. Check the page and try again.")
+            user = (self.iface.getMyNodeInfo() or {}).get("user", {})
+            short = short or user.get("shortName", "")
+            if (name, short) == (user.get("longName"), user.get("shortName", "")):
+                raise ValueError("The radio already has that name.")
+            # Sent along because the radio would otherwise reset these two settings
+            self.iface.localNode.setOwner(name, short or None, is_licensed=bool(user.get("isLicensed")),
+                                          is_unmessagable=user.get("isUnmessagable"))
+            user.update(longName=name, shortName=short)
+            if self.is_home():
+                set_setting("home_name", name[:40])
+        for key, link in self.known().items():
+            if link.get("node") == node:
+                self.update(key, name=name[:40])
+        log.info("Renamed the radio")
+
     def make_home(self):
         self.pair()
         with self.lock:
@@ -611,7 +676,20 @@ class Radio:
                               "conv": ("pub:" if public else "prv:") + name})
             return sorted(found, key=lambda c: c["public"])     # Private channels first
 
+    def all_channels(self):
+        """Both networks. Private channels first."""
+        return sorted([{**c, "net": "tastic", "max": MAX_BYTES} for c in self.channels()] + core.channels(), key=lambda c: c["public"])
+
+    def everyone(self):
+        return self.nodes() + core.nodes()
+
+    @staticmethod
+    def limit(conv):
+        return core.limit(conv) if on_core(conv) else MAX_BYTES
+
     def node_name(self, node_id):
+        if node_id.startswith("core:"):
+            return core.node_name(node_id)
         iface = self.iface
         user = ((iface.nodes or {}).get(node_id) or {}).get("user", {}) if iface else {}
         return user.get("longName") or node_id
@@ -637,7 +715,7 @@ class Radio:
             return {"connected": False, "via": "", "problem": self.problem, "name": None, "id": None, "home": None,
                     "home_name": setting("home_name")}
         me = iface.getMyNodeInfo() or {}
-        return {"connected": True, "via": (self.link or "").split(":")[0], "problem": "", "name": me.get("user", {}).get("longName"),
+        return {"connected": True, "via": (self.link or "").split(":")[0], "problem": "", "name": me.get("user", {}).get("longName"), "short": me.get("user", {}).get("shortName", ""),
                 "id": me.get("user", {}).get("id"), "home": self.is_home(), "home_name": setting("home_name")}
 
     # Receiving -------------------------------------------------------------
@@ -672,8 +750,9 @@ class Radio:
             if fresh:
                 self.alerts.message(conv, self.node_name(node_id), body)
                 self.push.message(conv, self.node_name(node_id), body)
-            if fresh and not late and self.is_home():
-                self.bot.offer(conv, node_id, body, signal.replace(" · ", ", "), private)
+            if fresh and not late and self.is_home() and not self.bot.offer(conv, node_id, body, signal.replace(" · ", ", "), private) \
+                    and not conv.startswith("dm:"):
+                self.on_message(conv, self.node_name(node_id), body)
         except Exception:
             log.exception("Could not store an incoming message")
 
@@ -707,6 +786,8 @@ class Radio:
 
     # Sending ---------------------------------------------------------------
     def send(self, conv, text, source="kit"):
+        if on_core(conv):
+            return core.send(conv, text, source)
         with self.lock:
             if not self.iface:
                 raise ValueError("The radio is not connected.")
@@ -725,6 +806,16 @@ class Radio:
                     raise ValueError("That channel is no longer on the radio.")
                 packet = self.iface.sendText(text, wantAck=True, channelIndex=channel["index"])
             return store(conv, True, source, "Survival Kit", text, packet.id, "sending")
+
+    def send_pin(self, conv, pin_id, name, lat, lon, about):
+        """Put someone from the other network on Meshtastic maps, as a waypoint. The same pin_id moves an earlier pin."""
+        with self.lock:
+            channel = next((c for c in self.channels() if c["conv"] == conv), None)
+            if channel is None:
+                raise ValueError("That channel is not on the connected radio.")
+            pin = mesh_pb2.Waypoint(id=pin_id, latitude_i=round(lat * 1e7), longitude_i=round(lon * 1e7), expire=int(time.time()) + 7200,
+                                    locked_to=self.iface.myInfo.my_node_num, name=name, description=about, icon=0x1F4CD)
+            self.iface.sendData(pin, portNum=portnums_pb2.PortNum.WAYPOINT_APP, channelIndex=channel["index"])
 
     # Channel administration --------------------------------------------------
     def add_private(self, name):
@@ -755,12 +846,42 @@ class Radio:
             node = self.iface.localNode
             chosen = apponly_pb2.ChannelSet()
             chosen.settings.append(node.channels[match["index"]].settings)
+            chosen.settings[0].module_settings.position_precision = 0     # Joining must not start sharing someone's location
             # No radio settings here: adding a channel must not change how someone else's radio is set up
             packed = urlsafe_b64encode(chosen.SerializeToString()).decode().rstrip("=")
             return "https://meshtastic.org/e/?add=true#" + packed
 
 
+def on_core(conv):
+    """True for conversations of the MeshCore radio."""
+    return conv.startswith("dm:core:") or conv.endswith(TAG) and not conv.startswith("dm:")
+
+
+def core_text(conv, name, text):
+    pin = PIN.search(text)
+    if pin and abs(float(pin[1])) <= 90 and abs(float(pin[2])) <= 180 and not re.match(r"\s*\[M[TC]\]", pin[3]):
+        label = pin[3].strip()[:30]
+        tracker.keep(f"pin:{name}:{label}", label if label and label != name else name, conv, float(pin[1]), float(pin[2]), None, None, time.time())
+    bridge.message(conv, name, text)
+
+
+def core_place(node, name, lat, lon):
+    tracker.keep(node, name[:40], ADVERTS, lat, lon, None, None, time.time())
+    if core.is_home():
+        bridge.announced(node, name, lat, lon)
+
+
 radio = Radio()
+core = Core(radio, store, set_status, setting, set_setting)
+tracker = Tracker(radio, connect, setting, set_setting)
+bridge = Bridge(radio, core, setting, set_setting)
+network = Network(radio.alerts)
+https = Https()
+core.on_text, core.on_place = core_text, core_place
+radio.on_message = bridge.message
+tracker.on_place = lambda *place: radio.is_home() and bridge.place(*place)
+apps = Apps(STATE, setting, set_setting)
+flasher = Flasher(radio, core, STATE, lambda: {1: "us", 3: "eu", 6: "au"}.get(radio.saved().get("region"), "us"))
 
 
 # ---------- access ----------
@@ -894,49 +1015,89 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <link rel="stylesheet" href="/maps/maps-polished.css"><link rel="stylesheet" href="/mesh/static/mesh.css">
 <link rel="stylesheet" href="/home-button.css"></head><body><main class="shell mesh-shell" data-admin="{{ '1' if admin else '' }}">
 <header class="hero"><div><p class="eyebrow"><a href="/" class="kit-home-button">Kit Home</a> / LORA MESH</p><h1>{{ title }}</h1>
-<p class="intro">Text people beyond Wi-Fi range by radio. No internet or cell service needed.</p></div>
+<p class="intro">Text people beyond Wi-Fi range by radio, or leave a note for everyone on the kit’s Wi-Fi. No internet needed.</p></div>
 <div class="mesh-row"><span id="radio" class="badge" role="status">Checking…</span>
-{% if admin %}<a href="/manager/">Kit Administration</a>{% else %}<a href="/manager/mesh/">Manage</a>{% endif %}</div></header>
+{% if admin %}<a href="/manager/">Kit Administration</a>{% else %}<a href="/maps/">Map</a><a href="/manager/mesh/">Manage</a>{% endif %}</div></header>
 <p id="notice" class="panel" role="status" hidden></p><p id="wrong-radio" class="panel mesh-warn" role="status" hidden></p>
+<nav id="sections" class="mesh-tabs" aria-label="Sections of this page"></nav><p id="section-empty" class="panel muted" hidden></p>
 {% if admin %}
-<section class="panel"><h2>Radios</h2><p class="muted">The kit uses one radio at a time. A radio on USB comes first, then remembered radios on Wi-Fi, then Bluetooth.</p>
+<section class="panel" id="overview"><h2>Right now</h2><ul id="overview-now" class="mesh-links"></ul><h3>Common tasks</h3>
+<div class="mesh-row"><a class="mesh-button" href="#private">Invite someone to a private channel</a><a class="mesh-button" href="#codes">Get or change an access code</a><a class="mesh-button" href="#board">Post a notice</a><a class="mesh-button" href="#flash">Set up a new radio</a><a class="mesh-button" href="#screen-alerts">Mute the kit’s screen</a></div></section>
+<section class="panel" id="radios"><h2>Radios</h2><p class="muted">The kit uses one Meshtastic radio and one MeshCore radio at the same time. MeshCore needs USB. For Meshtastic, a radio on USB comes first, then remembered radios on Wi-Fi, then Bluetooth.</p>
 <ul id="links" class="mesh-links"></ul>
+<form id="name-form" hidden><h3>Name of the connected Meshtastic radio</h3><p class="muted">Everyone in radio range can see it. The short name labels the radio on small screens.</p>
+<div class="mesh-row"><label>Name <input id="radio-name" maxlength="36" autocomplete="off" spellcheck="false" required></label><label>Short name <input id="radio-short" maxlength="4" size="5" autocomplete="off" spellcheck="false"></label><button>Rename</button></div></form>
+<form id="core-form" hidden><h3>Connected MeshCore radio</h3><p id="core-state" class="muted"></p>
+<div class="mesh-row"><label>Name <input id="core-name" maxlength="23" autocomplete="off" spellcheck="false" required></label><button>Rename</button><button type="button" id="core-announce">Announce it</button><button type="button" id="core-home" hidden>Use as the kit’s MeshCore radio</button></div></form>
 <div class="mesh-checks"><label><input type="checkbox" id="radio-auto"> Connect to remembered radios automatically</label>
 <label><input type="checkbox" id="radio-new"> Connect to new radios when they are plugged in</label></div>
-<h3>Use a radio without a cable</h3><p id="air-state" class="muted"></p>
+<details id="wireless"><summary>Use a radio without a cable</summary><p id="air-state" class="muted"></p>
 <div class="mesh-row"><button id="air-wifi" class="primary">Set up over Wi-Fi</button><button id="air-bt">Connect over Bluetooth</button><button id="air-off" hidden>Turn Bluetooth off</button></div>
 <div id="bt-box" hidden><h3>Find the radio</h3><p id="bt-state" class="muted"></p><ul id="bt-found" class="mesh-links"></ul>
 <form id="bt-pin-form" class="mesh-row" hidden><label>PIN on the radio’s screen <input id="bt-pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" size="8" required></label><button class="primary">Pair</button></form>
-<div class="mesh-row"><button id="bt-scan">Search for radios</button><button id="bt-cancel" hidden>Cancel</button></div></div></section>
-<div class="mesh-admin"><section class="panel"><h2>Access codes</h2><p id="code-state" class="muted"></p><dl id="all-codes" class="mesh-codes"></dl>
+<div class="mesh-row"><button id="bt-scan">Search for radios</button><button id="bt-cancel" hidden>Cancel</button></div></div></details></section>
+<section class="panel" id="bridge"><h2>Link Meshtastic and MeshCore</h2><p class="muted">Passes messages between two channels, so people on one network can talk with people on the other. Nothing passes until you link channels. Passed messages show the sender and start with [MT] or [MC].</p>
+<p id="bridge-need" class="muted"></p><ul id="bridge-links" class="mesh-links"></ul>
+<form id="bridge-form"><h3>Link two channels</h3><div class="mesh-row"><label>Meshtastic <select id="bridge-tastic"></select></label><label>MeshCore <select id="bridge-core"></select></label></div>
+<div class="mesh-checks"><label><input type="checkbox" id="bridge-messages" checked> Pass messages</label><label><input type="checkbox" id="bridge-places"> Pass locations</label></div>
+<p id="bridge-about" class="muted"></p><div class="mesh-row"><button class="primary">Link</button></div></form></section>
+<section class="panel" id="flash"><h2>Set up a new radio</h2><p class="muted">Makes a new, blank or broken Heltec V4 work, or switches one between Meshtastic and MeshCore. No internet needed. The two networks cannot hear each other, but the kit can link them.</p>
+<p id="flash-none" class="muted">Plug the radio into the kit by USB, with its antenna attached. If it does not appear here, unplug it, hold its PRG button while you plug it back in, then let go.</p>
+<form id="flash-form" hidden><div class="mesh-row"><label>Radio <select id="flash-radio"></select></label><label>Install <select id="flash-kind"></select></label>
+<label>Used in <select id="flash-region"></select></label><label>Name <input id="flash-name" maxlength="23" size="16" autocomplete="off" spellcheck="false" placeholder="Optional"></label></div>
+<p id="flash-about" class="muted"></p><div class="mesh-checks"><label><input type="checkbox" id="flash-backup" checked> Save a copy of the radio first, about 2 minutes. Not needed for a new radio</label></div>
+<div class="mesh-row"><button class="primary">Install</button></div></form>
+<div id="flash-job" hidden><p id="flash-state" role="status"></p><progress id="flash-bar" max="100" aria-label="Progress"></progress><div class="mesh-row"><button id="flash-ok" hidden>OK</button></div></div>
+<div id="flash-saved" hidden><h3>Saved copies</h3><p class="muted">A copy holds the radio’s names, settings and private channel keys. It only fits the radio it came from. The kit keeps the newest 5 for each radio.</p><ul id="flash-copies" class="mesh-links"></ul></div></section>
+<section class="panel" id="codes"><h2>Access codes</h2><p id="code-state" class="muted"></p><dl id="all-codes" class="mesh-codes"></dl>
 <div class="mesh-row"><button id="toggle-send"></button></div></section>
-<section class="panel"><h2>Private channels</h2><p class="muted">Members scan the QR code in the Meshtastic app. Anyone who has it can read and send on that channel, so share it carefully.</p>
+<section class="panel" id="private"><h2>Private channels</h2><p class="muted">Members scan the QR code in the Meshtastic or MeshCore app. Anyone who has it can read and send on that channel, so share it carefully.</p>
 <div class="mesh-row"><select id="share-channel" aria-label="Channel to share"></select><button id="share">Show QR code</button></div>
 <div id="share-box" hidden><img id="share-qr" alt="QR code to join the channel"><p><button id="share-hide">Hide</button></p></div>
-<form id="add-channel" class="mesh-row"><input id="channel-name" maxlength="11" placeholder="New channel name" aria-label="New channel name" required><button>Create</button></form></section>
-<section class="panel"><h2>Give a radio the private channels</h2><p id="pair-state" class="muted"></p>
+<form id="add-channel" class="mesh-row"><input id="channel-name" maxlength="11" placeholder="New channel name" aria-label="New channel name" required><select id="channel-net" aria-label="Network of the new channel"><option value="tastic">Meshtastic</option><option value="core">MeshCore</option></select><button>Create</button></form></section>
+<section class="panel" id="give"><h2>Give a radio the private channels</h2><p id="pair-state" class="muted"></p>
 <div class="mesh-row"><button id="pair" class="primary" hidden>Pair this radio</button><button id="make-home" hidden>Use as the kit’s radio</button></div></section>
-<section class="panel"><h2>Kit bot</h2><p class="muted">Send “help” on a private channel to see what it can do.</p><p id="bot-state"></p>
+<section class="panel" id="kit-bot"><h2>Kit bot</h2><p class="muted">Send “help” on a private channel to see what it can do.</p><p id="bot-state"></p>
 <div class="mesh-row"><button id="toggle-bot"></button><button id="toggle-public"></button><button id="toggle-where"></button></div></section>
-<section class="panel"><h2>Alerts on the kit’s screen</h2><p id="alert-state" class="muted"></p><div id="alert-list" class="mesh-checks"></div>
-<div class="mesh-row"><button id="alert-hour">Mute 1 hour</button><button id="alert-mute"></button><button id="alert-test">Test</button></div></section></div>
+<section class="panel" id="location"><h2>Kit location</h2><p class="muted">Shares the kit’s GPS position by radio, so people see the kit on their own map. The radio does not need GPS.</p>
+<form id="track-form"><div class="mesh-row"><label>Share on <select id="track-conv"></select></label><label>Every <select id="track-every"><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">hour</option></select></label><button>Save</button></div></form>
+<p id="track-state" role="status"></p><div class="mesh-row"><button id="track-radio" hidden>Share through this radio</button><a class="mesh-button" href="/maps/">Open the map</a><button id="track-clear">Clear location history</button></div></section>
+<section class="panel" id="screen-alerts"><h2>Alerts on the kit’s screen</h2><p id="alert-state" class="muted"></p><div id="alert-list" class="mesh-checks"></div>
+<div class="mesh-row"><button id="alert-hour">Mute 1 hour</button><button id="alert-mute"></button><button id="alert-test">Test</button></div></section>
+<section class="panel" id="app-choice"><h2>Phone apps people can download</h2><p class="muted">Offered on the Messages page, so a new radio is useful without internet. Android only.</p><ul id="app-files" class="mesh-links"></ul>
+<div id="app-job" hidden><p id="app-job-state" role="status"></p><div class="mesh-row"><button id="app-job-ok">OK</button></div></div>
+<details><summary>Add an app file</summary><form id="app-add"><div class="mesh-row"><label>File <input type="file" id="app-file" accept=".apk,application/vnd.android.package-archive" required></label>
+<label>SHA-256 from its makers <input id="app-sum" autocomplete="off" spellcheck="false" placeholder="Optional, recommended"></label><button>Add</button></div><p id="app-add-state" class="muted" role="status"></p></form></details></section>
 {% endif %}
-<section id="kit-code" class="panel" hidden><h2>Access codes</h2><dl id="kit-codes" class="mesh-codes"></dl><p class="muted">Guests enter a code on their phone or laptop. A channel’s code opens only that channel. “Everything” opens all channels and direct messages. The kit itself never needs one.</p></section>
+<p id="pinned" class="panel mesh-pinned" hidden></p>
 <section id="unlock-box" class="panel" hidden><h2 id="unlock-title">Enter an access code to send</h2><p class="muted">A code opens its private channel here. Ask the kit operator for one.</p>
 <form id="unlock" class="mesh-row"><input id="code" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Access code" required><button class="primary">Unlock</button></form></section>
-<section class="panel"><h2>Alerts on this device</h2><p id="device-state" class="muted"></p>
-<p id="device-secure" hidden>For popups outside this page, <a href="#">open the secure page</a>.</p>
-<div id="device-list" class="mesh-checks" hidden></div><div class="mesh-row"><button id="device-toggle" class="primary">Turn on alerts</button></div>
-<div id="app-box" hidden><h3>When this page is closed</h3><p id="app-note" class="muted"></p><div class="mesh-row"><a id="app-get" class="mesh-button" href="/mesh/ntfy.apk">Get the ntfy app</a></div>
-<div id="app-links" class="mesh-row" hidden></div><p id="app-desktop" class="muted" hidden>Open this page on the Android phone to see the subscribe buttons.</p></div></section>
-<div id="toasts" role="status" aria-live="polite"></div>
-<div class="mesh-layout"><section class="panel mesh-chat"><div id="tabs" class="mesh-row" role="group" aria-label="Conversations"></div>
+<div class="mesh-layout" id="chat"><section class="panel mesh-chat"><div id="tabs" class="mesh-row" role="group" aria-label="Conversations"></div>
 <p id="about" class="muted"></p><div id="messages" class="mesh-messages" role="log" aria-live="polite" tabindex="0"></div>
 <form id="compose" hidden><div class="mesh-row"><label>Your name <input id="author" maxlength="20" required></label><span id="count" class="muted"></span></div>
 <textarea id="text" rows="2" aria-label="Message" placeholder="Write a short message" required></textarea>
 <div class="mesh-row"><button class="primary" id="send">Send by radio</button><span class="muted">Uses shared airtime. Keep it short.</span></div></form></section>
 <aside class="panel"><h2>Nearby radios</h2><p id="node-note" class="muted"></p><ul id="nodes" class="mesh-nodes"></ul></aside></div>
-</main><script src="/mesh/static/alerts.js"></script><script src="/mesh/static/mesh.js"></script></body></html>"""
+<section class="panel" id="board"><h2>Message board</h2><p class="muted">For everyone on the kit’s Wi-Fi. Posts stay on this kit and are not sent by radio.</p>
+<p id="board-state" role="status">Loading…</p><p id="board-said" role="status" hidden></p>
+{% if admin %}<div class="mesh-row"><button id="board-code">New posting code</button><button id="board-lock">Stop guest posts</button></div>
+<p id="board-new" hidden>New posting code: <strong id="board-new-code"></strong><br><span class="muted">Write it down or share it now. The kit cannot show it again.</span></p>
+<form id="board-notice"><h3>Post a notice</h3><textarea id="board-text" rows="3" maxlength="600" aria-label="Notice" placeholder="Everyone on the kit can read this" required></textarea>
+<div class="mesh-checks"><label><input type="checkbox" id="board-pin" checked> Pin it, so it also shows above the messages</label></div><div class="mesh-row"><button class="primary">Post notice</button></div></form>
+{% else %}<form id="board-form" hidden><h3>Write on the board</h3><div class="mesh-row"><label>Your name <input id="board-author" maxlength="32" autocomplete="nickname" required></label><label>About <select id="board-tag"></select></label>
+<label>Posting code <input id="board-pass" maxlength="24" size="12" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label></div>
+<textarea id="board-text" rows="3" maxlength="600" aria-label="Post" placeholder="Everyone on the kit can read this" required></textarea><div class="mesh-row"><button class="primary">Post</button><span class="muted">Ask the kit operator for the posting code.</span></div></form>{% endif %}
+<h3>Posts</h3><ul id="board-posts" class="mesh-links"></ul>{% if admin %}<div class="mesh-row" id="board-clear" hidden><button id="board-clear-all">Clear the whole board</button></div>{% endif %}</section>
+<section id="kit-code" class="panel" hidden><h2>Access codes</h2><dl id="kit-codes" class="mesh-codes"></dl><p class="muted">Guests enter a code on their phone or laptop. A channel’s code opens only that channel. “Everything” opens all channels and direct messages. The kit itself never needs one.</p></section>
+<section class="panel" id="device"><h2>Alerts on this device</h2><p id="device-state" class="muted"></p>
+<p id="device-secure" hidden>For popups outside this page, <a href="#">open the secure page</a>.</p>
+<div id="device-list" class="mesh-checks" hidden></div><div class="mesh-row"><button id="device-toggle" class="primary">Turn on alerts</button></div>
+<div id="app-box" hidden><h3>When this page is closed</h3><p id="app-note" class="muted"></p><div class="mesh-row"><a id="app-get" class="mesh-button" href="/mesh/ntfy.apk">Get the ntfy app</a></div>
+<div id="app-links" class="mesh-row" hidden></div><p id="app-desktop" class="muted" hidden>Open this page on the Android phone to see the subscribe buttons.</p></div></section>
+<section class="panel" id="phone-apps" hidden><h2>Phone apps</h2><p class="muted">For Android phones, straight from this kit. After the download, open the file and allow your browser to install apps if Android asks. iPhones can only get apps from the App Store, so install those while you have internet.</p>
+<ul id="phone-app-list" class="mesh-links"></ul></section>
+<div id="toasts" role="status" aria-live="polite"></div>
+</main><script src="/mesh/static/alerts.js"></script><script src="/mesh/static/mesh.js"></script><script src="/mesh/static/sections.js"></script><script src="/mesh/static/board.js"></script></body></html>"""
 
 
 @app.get("/mesh/")
@@ -951,15 +1112,54 @@ def worker():
 
 
 @app.get("/mesh/ntfy.apk")
-def phone_app():
-    return send_from_directory(app.static_folder, "ntfy.apk", as_attachment=True,
-                               mimetype="application/vnd.android.package-archive")
+@app.get("/mesh/apps/<file_id>.apk")
+def phone_app(file_id=""):
+    if not file_id:
+        file_id = next((a["id"] for a in apps.offered() if a["package"] == "io.heckel.ntfy"), "")
+    file = apps.path(file_id)
+    if file is None:
+        abort(404, "The kit is not offering that app now.")
+    name = re.sub(r"[^A-Za-z0-9.]+", "-", f"{file.get('name') or file['package']}-{file['version']}").strip("-")
+    return send_file(file["path"], as_attachment=True, download_name=name + ".apk", mimetype="application/vnd.android.package-archive")
+
+
+@app.get("/mesh/network.json")
+def network_question():
+    """Only the kit's own screen is told about a new network here. Admins ask below."""
+    return jsonify(ask=network.waiting()) if is_local() else jsonify(ask=None, stop=True)
+
+
+@app.get("/manager/mesh/network.json")
+@admin_only
+def network_view():
+    return jsonify(network.view(visitor()))
+
+
+@app.post("/manager/mesh/network")
+@admin_only
+def network_choice():
+    try:
+        network.choose(visitor(), request.get_json(silent=True) or {})
+    except ValueError as error:
+        abort(400, str(error))
+    return jsonify(ok=True)
+
+
+@app.post("/manager/mesh/https")
+@admin_only
+def https_choice():
+    request.max_content_length = 65536                               # A certificate chain with its key
+    try:
+        https.choose(request.get_json(silent=True) or {})
+    except ValueError as error:
+        abort(400, str(error))
+    return jsonify(ok=True)
 
 
 @app.get("/mesh/status.json")
 def status():
-    recent = [n for n in radio.nodes() if n["heard"] and time.time() - n["heard"] < 7200]
-    return jsonify(connected=radio.summary()["connected"], problem=radio.summary()["problem"], nearby=len(recent))
+    recent = [n for n in radio.everyone() if n["heard"] and time.time() - n["heard"] < 7200]
+    return jsonify(connected=radio.summary()["connected"] or bool(core.link), problem=radio.summary()["problem"], nearby=len(recent))
 
 
 @app.get("/mesh/state.json")
@@ -967,7 +1167,7 @@ def status():
 def state():
     full = unlocked()
     mine = set() if full else opened()
-    present = radio.channels()
+    present = radio.all_channels()
     for channel in present:
         if not channel["public"]:
             reset_channel_code(channel["conv"], only_missing=True)
@@ -983,8 +1183,8 @@ def state():
             if message["conv"].startswith("dm:") and message["conv"] not in names:
                 names[message["conv"]] = radio.node_name(message["conv"][3:])
     result = {"radio": radio.summary(), "channels": channels, "messages": messages, "dms": names,
-              "nodes": radio.nodes(), "unlocked": full or bool(mine), "full": full, "configured": bool(setting("code_id")),
-              "push": radio.push.topics(channels, full), "sending": setting("sending", "1") == "1", "bot": setting("bot", "1") == "1", "max": MAX_BYTES, "now": time.time()}
+              "core": core.summary(), "nodes": radio.everyone(), "unlocked": full or bool(mine), "full": full, "configured": bool(setting("code_id")),
+              "push": radio.push.topics(channels, full), "sending": setting("sending", "1") == "1", "bot": setting("bot", "1") == "1", "max": MAX_BYTES, "now": time.time(), "apps": apps.offered()}
     if is_admin() or is_local():
         result.update(local=not is_admin(), code=setting("code_text"),
                       channel_codes=[{"conv": c["conv"], "name": c["name"], "code": channel_codes()[c["conv"]]["text"]}
@@ -992,12 +1192,46 @@ def state():
     if is_admin():
         result.update(bot_public=setting("bot_public", "0") == "1", where=setting("bot_where", "0") == "1", paired=radio.paired(),
                       saved=[c["name"] for c in radio.saved().get("channels", [])],
-                      alerts=radio.alerts.summary(channels), tls=tls(),
+                      alerts=radio.alerts.summary(channels), tls=tls(), track=tracker.summary(), flash=flasher.summary(), app_files={"groups": apps.groups(), "job": apps.job}, bridge=bridge.summary(),
                       links=radio.links(), air=radio.air_state(), radio_auto=setting("radio_auto", "1") == "1", radio_new=setting("radio_new", "1") == "1",
                       bluetooth={"ready": radio.bluetooth.ready(), "scanning": radio.bluetooth.scanning, "pairing": radio.bluetooth.pairing,
                                  "found": [{**r, "known": "bt:" + r["address"] in radio.known()} for r in sorted(
                                      radio.bluetooth.found.values(), key=lambda r: r["signal"], reverse=True)]})
     return jsonify(result)
+
+
+@app.get("/mesh/inbox.json")
+def inbox():
+    """The short version of the messages, for the bar on every page. Same access rules as state()."""
+    full = unlocked()
+    mine = set() if full else opened()
+    up = {"tastic": radio.summary()["connected"], "core": core.summary()["connected"]}
+    found = [{"conv": c["conv"], "name": c["name"], "public": c["public"], "live": bool(up["core" if c.get("net") == "core" else "tastic"])}
+             for c in radio.all_channels() if full or c["public"] or c["conv"] in mine]
+    messages = []
+    with closing(connect()) as db:
+        if full:
+            for row in db.execute("SELECT conv FROM messages WHERE conv LIKE 'dm:%' GROUP BY conv ORDER BY MAX(id) DESC LIMIT 12").fetchall():
+                found.append({"conv": row["conv"], "name": radio.node_name(row["conv"][3:]), "public": False,
+                              "live": bool(up["core" if row["conv"].startswith("dm:core:") else "tastic"])})
+        for item in found:
+            messages += db.execute("SELECT * FROM messages WHERE conv = ? ORDER BY id DESC LIMIT 40", (item["conv"],)).fetchall()
+    return jsonify(list=found, unlocked=full or bool(mine), sending=setting("sending", "1") == "1", now=time.time(),
+                   messages=[{**{k: row[k] for k in ("id", "conv", "outgoing", "name", "body", "at", "status")}, "web": row["node"] == "web"}
+                             for row in sorted(messages, key=lambda row: row["id"])])
+
+
+@app.get("/mesh/positions.json")
+def positions():
+    """Radios on the map. A private channel's positions need that channel's access code, like its messages."""
+    full, mine = unlocked(), opened()
+    hours = min(max(request.args.get("hours", 24, type=int), 1), 168)
+    people = tracker.view(lambda conv: full or conv.startswith("pub:") or conv in mine, hours, request.args.get("trails") == "1")
+    channels = {c["conv"]: {"conv": c["conv"], "name": c["name"], "public": c["public"]} for c in radio.all_channels()
+                if full or c["public"] or c["conv"] in mine}
+    for conv in dict.fromkeys(p["conv"] for p in people):           # Heard earlier, on a channel that is not here now
+        channels.setdefault(conv, {"conv": conv, "name": "Sent only to the kit" if conv == DIRECT else conv[4:], "public": conv.startswith("pub:")})
+    return jsonify(now=time.time(), connected=radio.summary()["connected"] or bool(core.link), full=full, channels=list(channels.values()), people=people)
 
 
 @app.post("/mesh/unlock")
@@ -1033,7 +1267,7 @@ def send():
     if not author or not body:
         abort(400, "Enter your name and a message.")
     text = f"{author}: {body}"
-    if len(text.encode()) > MAX_BYTES:
+    if len(text.encode()) > radio.limit(conv):
         abort(400, "That message is too long for one radio packet.")
     limit(("send", visitor()), 6, 60)
     limit(("send", "all"), 15, 60)
@@ -1046,6 +1280,8 @@ def send():
         abort(400, "The radio did not accept the message. Check its connection.")
     # Radio messages alert people when they arrive; these came from the website, so alert everyone else here.
     radio.push.message(conv, author, body)
+    if not conv.startswith("dm:"):
+        bridge.message(conv, None, text)
     if not is_local():
         radio.alerts.message(conv, author, body)
     return jsonify(ok=True, id=sent)
@@ -1091,7 +1327,7 @@ def radio_action():
         if action == "connect":
             radio.connect_to(key)
         elif action == "disconnect":
-            if key != radio.link and key not in radio.known():
+            if key not in (radio.link, core.link) and key not in radio.known():
                 raise ValueError("That radio is not connected.")
             radio.disconnect_from(key)
         elif action in ("auto", "manual"):
@@ -1131,7 +1367,7 @@ def radio_action():
 @app.post("/manager/mesh/alerts")
 @admin_only
 def alerts():
-    key, value = field("key", 40), (request.get_json(silent=True) or {}).get("value")
+    key, value = field("key", 60), (request.get_json(silent=True) or {}).get("value")
     if type(value) not in (bool, int):
         abort(400, "Unknown alert choice.")
     try:
@@ -1161,6 +1397,134 @@ def pair():
     return jsonify(ok=True)
 
 
+@app.post("/manager/mesh/apps")
+@admin_only
+def app_files():
+    action, package, key = field("action", 12), field("package", 160), field("key", 40)
+    try:
+        if action == "choose":
+            apps.choose(package, key)
+        elif action == "delete":
+            apps.delete(key)
+        elif action == "latest":
+            apps.get_latest(package)
+        elif action == "dismiss":
+            if apps.job and apps.job["state"] != "working":
+                apps.job = None
+        else:
+            raise ValueError("Unknown action.")
+    except ValueError as error:
+        abort(400, str(error))
+    return jsonify(ok=True)
+
+
+@app.post("/manager/mesh/apps/upload")
+@admin_only
+def app_upload():
+    request.max_content_length = LARGEST
+    try:
+        info = apps.receive(request.stream, request.content_length or 0, request.headers.get("X-Expected-Sha256", "")[:120])
+    except ValueError as error:
+        abort(400, str(error))
+    except OSError:
+        log.exception("App upload")
+        abort(400, "The kit could not save that file.")
+    return jsonify(ok=True, package=info["package"], version=info["version"], sha256=info["sha256"])
+
+
+@app.post("/manager/mesh/flash")
+@admin_only
+def flash():
+    action, key = field("action", 12), field("key", 80)
+    try:
+        if action == "start":
+            flasher.start(key, field("kind", 20), field("region", 4), field("name", 80), (request.get_json(silent=True) or {}).get("backup") is not False)
+        elif action == "restore":
+            flasher.restore(key)
+        elif action == "delete":
+            flasher.delete(key)
+        elif action == "dismiss":
+            flasher.dismiss()
+        else:
+            raise ValueError("Unknown action.")
+    except ValueError as error:
+        abort(400, str(error))
+    return jsonify(ok=True)
+
+
+@app.post("/manager/mesh/name")
+@admin_only
+def rename():
+    try:
+        radio.rename(field("id", 9), field("name", 80), field("short", 8))
+    except ValueError as error:
+        abort(400, str(error))
+    except Exception:
+        log.exception("Rename failed")
+        abort(400, "The radio did not accept the name. Check its connection.")
+    return jsonify(ok=True)
+
+
+@app.post("/manager/mesh/core")
+@admin_only
+def core_action():
+    action = field("action", 12)
+    try:
+        if action == "rename":
+            core.rename(field("name", 80))
+        elif action == "announce":
+            core.announce()
+        elif action == "home":
+            core.make_home(field("key", 80))
+        else:
+            raise ValueError("Unknown action.")
+    except ValueError as error:
+        abort(400, str(error))
+    return jsonify(ok=True)
+
+
+@app.post("/manager/mesh/bridge")
+@admin_only
+def bridge_action():
+    action, data = field("action", 12), request.get_json(silent=True) or {}
+    try:
+        if action == "link":
+            tastic, other = field("tastic", 60), field("core", 60)
+            if other == "new":
+                if not tastic.startswith("prv:") or tastic not in [c["conv"] for c in radio.channels()] or tastic in [x["tastic"] for x in bridge.links()]:
+                    raise ValueError("Choose a private Meshtastic channel that is not linked yet.")
+                other = core.add_channel(tastic[4:])
+            bridge.link(tastic, other, data.get("messages") is not False, data.get("places") is True, data.get("agreed") is True)
+        elif action == "change":
+            bridge.change(field("id", 8), field("what", 8), data.get("on") is True)
+        elif action == "unlink":
+            bridge.unlink(field("id", 8))
+        else:
+            raise ValueError("Unknown action.")
+    except ValueError as error:
+        abort(400, str(error))
+    return jsonify(ok=True)
+
+
+@app.post("/manager/mesh/track")
+@admin_only
+def track():
+    action = field("action", 12)
+    try:
+        if action == "share":
+            every = (request.get_json(silent=True) or {}).get("every")
+            tracker.choose(field("conv", 60) or "off", every if type(every) is int else 0)
+        elif action == "radio":
+            tracker.use_radio(field("id", 9))
+        elif action == "clear":
+            tracker.clear()
+        else:
+            raise ValueError("Unknown action.")
+    except ValueError as error:
+        abort(400, str(error))
+    return jsonify(ok=True)
+
+
 @app.post("/manager/mesh/channel")
 @admin_only
 def add_channel():
@@ -1168,25 +1532,50 @@ def add_channel():
     if not re.fullmatch(r"[A-Za-z0-9_-]{2,11}", name):
         abort(400, "Use 2 to 11 letters, numbers, dashes or underscores.")
     try:
-        radio.add_private(name)
-        reset_channel_code("prv:" + name)
+        if field("net", 6) == "core":
+            conv = core.add_channel(name)
+        else:
+            radio.add_private(name)
+            conv = "prv:" + name
+        reset_channel_code(conv)
     except ValueError as error:
         abort(400, str(error))
     return jsonify(ok=True)
 
 
+def qr(text):
+    import qrcode
+    import qrcode.image.svg
+    output = io.BytesIO()
+    qrcode.make(text, image_factory=qrcode.image.svg.SvgPathFillImage, border=3).save(output)
+    return output.getvalue()
+
+
+@app.post("/manager/mesh/connect")
+@admin_only
+def quick_connect():
+    """The codes hold the Wi-Fi password, so this is a request with the admin sign-in, never a page that a cache could keep."""
+    try:
+        sheet = network.connect()
+    except ValueError as error:
+        abort(400, str(error))
+    join = sheet.pop("join", None)
+    if join:
+        sheet.update(join=qr(join).decode(), open=qr(sheet["url"]).decode())
+    for net in sheet["networks"]:
+        net["open"] = qr(net["url"]).decode()
+    return jsonify(sheet)
+
+
 @app.get("/manager/mesh/qr.svg")
 @admin_only
 def share_qr():
-    import qrcode
-    import qrcode.image.svg
     try:
-        link = radio.share_link(request.args.get("conv", "")[:60])
+        conv = request.args.get("conv", "")[:60]
+        link = (core if on_core(conv) else radio).share_link(conv)
     except ValueError as error:
         abort(400, str(error))
-    output = io.BytesIO()
-    qrcode.make(link, image_factory=qrcode.image.svg.SvgPathFillImage, border=3).save(output)
-    return Response(output.getvalue(), mimetype="image/svg+xml")
+    return Response(qr(link), mimetype="image/svg+xml")
 
 
 @app.post("/manager/mesh/delete/<int:message_id>")
@@ -1203,7 +1592,11 @@ def main():
     Thread(target=radio.run, daemon=True).start()
     Thread(target=radio.bot.run, daemon=True).start()
     Thread(target=radio.alerts.run, daemon=True).start()
+    Thread(target=network.run, daemon=True).start()
     Thread(target=radio.push.run, daemon=True).start()
+    Thread(target=tracker.run, daemon=True).start()
+    Thread(target=core.run, daemon=True).start()
+    Thread(target=bridge.run, daemon=True).start()
     if not setting("code_id"):
         make_code()
 

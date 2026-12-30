@@ -1,0 +1,8 @@
+[Unit]
+Description=Survival Kit certificate check
+After=nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-https check
+TimeoutStartSec=90
