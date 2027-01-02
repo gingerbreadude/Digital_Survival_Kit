@@ -29,6 +29,7 @@ log = logging.getLogger("kit-radio")
 LISTENERS = 32
 GROUP = 4 * FRAME                       # About a seventh of a second of sound
 SILENCE = bytes(RATE // 4 * 2)
+PATIENCE = .6                           # Seconds without sound before silence goes in. Sound comes in bursts, so less than this chops it up
 LIVE = ("starting", "listening", "seeking")      # People may be hearing this
 VOICE = 180                             # Longest recording of an alert's voice message, in seconds
 REST = 60                               # Seconds the weather watch leaves the receiver alone after someone stopped it, or LoRa used it
@@ -107,11 +108,14 @@ class Engine:
 
     def pump(self, encoder):
         """Sound into the encoder. Silence while there is none, so that players stay connected between stations."""
+        quiet = False
         while self.encoder is encoder:
             try:
-                chunk = self.sound.get(timeout=len(SILENCE) / 2 / RATE)
+                chunk = self.sound.get(timeout=len(SILENCE) / 2 / RATE if quiet else PATIENCE)
+                quiet = False
             except queue.Empty:
-                chunk = SILENCE
+                chunk = SILENCE if quiet else bytes(round(PATIENCE * RATE) * 2)       # As long as the wait was
+                quiet = True
             decoder = self.decoder
             if decoder:
                 try:

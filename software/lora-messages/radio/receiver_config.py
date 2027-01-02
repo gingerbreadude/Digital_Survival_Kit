@@ -43,7 +43,8 @@ def native_rate(config):
 def radio_command(config, program="rtl_fm"):
     rate = str(native_rate(config))
     # -r equal to the channel's own rate skips rtl_fm's rough resampler: FFmpeg converts it properly afterwards
-    args = [program, "-d", "0", "-f", str(config["frequency"]), "-M", config["mode"], "-r", rate, "-p", str(config["ppm"])]
+    # stdbuf: rtl_fm otherwise keeps sound back until it has 8 KB, up to 0.7 seconds of it on a narrow channel
+    args = ["stdbuf", "-o0", program, "-d", "0", "-f", str(config["frequency"]), "-M", config["mode"], "-r", rate, "-p", str(config["ppm"])]
     if config["mode"] != "wbfm":
         args += ["-s", rate, "-l", str(config["squelch"])]
     elif config["bandwidth"] != "default":
