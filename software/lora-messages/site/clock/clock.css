@@ -1,0 +1,24 @@
+/* The clock page */
+.clock-page{max-width:1100px}.clock-page h2{margin:0 0 .5rem;font-size:1.1rem}.clock-page .panel{padding:clamp(1rem,3vw,1.6rem);margin-bottom:1rem}
+.clock-page .hero{margin-bottom:1rem}.clock-page output{display:block;font-variant-numeric:tabular-nums}
+.clock-main{display:flex;align-items:center;gap:clamp(1rem,4vw,3rem)}.clock-main svg{flex:none;width:clamp(9rem,24vw,15rem)}.clock-now{min-width:0;flex:1}
+.clock-big{font-size:clamp(2.7rem,9.5vw,6rem);font-weight:650;line-height:1.05;letter-spacing:-.03em;white-space:nowrap}.clock-big small{font-size:.32em;font-weight:600;letter-spacing:0;color:var(--muted);margin-left:.35em}
+.clock-date{font-size:clamp(1.05rem,2.4vw,1.45rem);margin:.3rem 0 0}.clock-now .muted{margin:.2rem 0}
+.clock-state{display:inline-flex;align-items:center;gap:.5rem;margin:0 0 .6rem;padding:.3rem .8rem;border:1px solid var(--line);border-radius:30px;font-weight:600}
+.clock-state::before{content:"";width:.65rem;height:.65rem;border-radius:50%;border:2px solid var(--muted)}.clock-state.good::before{background:#5fd39a;border-color:#5fd39a}.clock-state.bad::before{background:#ffb36b;border-color:#ffb36b}
+.clock-tools{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin-top:.9rem}.clock-page :is(button,select,input[type=number]){min-height:44px}.clock-page select{max-width:min(100%,17rem)}
+.clock-page input[type=number]{width:5.5rem;padding:.45rem .6rem;border:1px solid var(--line);border-radius:8px;background:#101b23;color:var(--text);font:inherit}
+#dial .rim{fill:none;stroke:var(--line);stroke-width:3}#dial line{stroke:var(--text);stroke-linecap:round}#dial #marks line{stroke:var(--muted);stroke-width:1.5}#dial #marks .five{stroke:var(--text);stroke-width:3.5}
+#dial .hour{stroke-width:7}#dial .minute{stroke-width:4.5}#dial .second{stroke:var(--accent);stroke-width:2}#dial .hub{fill:var(--accent)}
+.clock-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:1rem;align-items:start}.clock-pair .panel{margin:0}
+.clock-count{font-size:clamp(2.4rem,7vw,3.6rem);font-weight:650;line-height:1.1}.clock-page progress{display:block;width:100%;height:.6rem;margin-top:.5rem;accent-color:var(--accent)}
+#count-over{margin-top:.9rem;padding:.8rem 1rem;border:2px solid #ffb36b;border-radius:10px}#count-over button{margin-left:.6rem}#count-over[hidden]{display:none}.clock-note{margin:.7rem .2rem 1rem}
+.clock-check{display:inline-flex;align-items:center;gap:.6rem;min-height:44px}.clock-check input,.clock-option input{width:1.25rem;height:1.25rem;flex:none;accent-color:var(--accent)}
+.clock-address{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;font-size:1.1rem}.clock-address code{font-size:1.3rem;font-weight:650;overflow-wrap:anywhere}
+.clock-page details{border-top:1px solid var(--line);padding:.35rem 0}.clock-page summary{min-height:44px;display:flex;align-items:center}.clock-page summary::before{content:"›";width:1.1rem;font-size:1.3rem}.clock-page details[open]>summary::before{transform:rotate(90deg);transform-origin:.3rem 55%}.clock-page details[open] summary{margin:0}
+.clock-page pre{overflow-x:auto;padding:.8rem;border:1px solid var(--line);border-radius:8px;background:#101b23;white-space:pre-wrap;overflow-wrap:anywhere}
+.clock-sources{list-style:none;margin:.4rem 0;padding:0}.clock-sources li{display:flex;gap:.7rem;align-items:baseline;padding:.6rem 0;border-top:1px solid var(--line)}.clock-sources li:first-child{border-top:0}.clock-sources strong{flex:0 0 7.5rem}.clock-sources .used{color:var(--accent);font-weight:700}
+.clock-table{overflow-x:auto}.clock-page table{width:100%;border-collapse:collapse;text-align:left}.clock-page :is(td,th){padding:.45rem .6rem .45rem 0;border-bottom:1px solid var(--line)}
+.clock-page fieldset{border:0;margin:0;padding:0}.clock-page legend{padding:0;font-weight:700}.clock-option{display:flex;gap:.8rem;align-items:flex-start;padding:.7rem 0;border-top:1px solid var(--line)}.clock-option small{display:block;color:var(--muted);font-size:.93em}
+.clock-main:fullscreen{justify-content:center;gap:4vw;padding:2vh 3vw;border:0;border-radius:0;background:var(--bg);overflow:auto}.clock-main:fullscreen .clock-now{flex:0 1 auto}.clock-main:fullscreen .clock-big{font-size:min(15vw,30vh)}.clock-main:fullscreen .clock-big small{display:block;margin:0;font-size:max(1.1rem,.24em);line-height:1.3}.clock-main:fullscreen svg{width:min(28vw,60vh)}.clock-main:fullscreen .clock-tools{margin-top:2vh}.clock-main:fullscreen .clock-tools>:not(#big),.clock-main:fullscreen #gps-zone-message{display:none}
+@media(max-width:700px){.clock-main{flex-direction:column;align-items:stretch}.clock-main svg{align-self:center;width:10.5rem}.clock-main:fullscreen .clock-big{font-size:20vw}.clock-main:fullscreen svg{width:min(60vw,36vh)}.clock-sources li{flex-wrap:wrap;gap:.1rem .7rem}.clock-sources strong{flex-basis:100%}}

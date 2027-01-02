@@ -1,0 +1,7 @@
+[Unit]
+Description=Survival Kit clock source and time for other devices
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-time set
+TimeoutStartSec=60

@@ -1,0 +1,7 @@
+[Unit]
+Description=Survival Kit low power mode, on or off
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-power set
+TimeoutStartSec=90

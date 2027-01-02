@@ -69,5 +69,22 @@
     "68b4faa90b2701b96fbd6c0c7bb6a155d423a0d53e6ea53f2716c1334609e0b3"
    ]
   ]
+ },
+ "meshcore_repeater": {
+  "version": "1.19.0",
+  "v4": [
+   [
+    "0x0",
+    "heltec_v4_repeater-v1.19.0-a292187-merged.bin",
+    "11ff1459b27cfb8fe2f8da515f5be54c6fd1483434da4122f86edc546c671c5c"
+   ]
+  ],
+  "r8": [
+   [
+    "0x0",
+    "heltec_v4_r8_repeater-v1.19.0-a292187-merged.bin",
+    "94d63b85df324b47db1e5c30aed8a797c7680ef0adf11179141e4f8620cf1aeb"
+   ]
+  ]
  }
 }

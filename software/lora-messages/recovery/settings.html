@@ -1,0 +1,18 @@
+<h1>Put your settings back</h1>
+<p>For a configuration backup, the file named <code>survival-kit-critical-….tar.zst.gpg</code>.</p>
+<p>It holds your messages, channels and their keys, access codes, sign-ins, networks and notices. It has no maps, videos, archives or shared files, and it cannot set up an empty Raspberry Pi by itself.</p>
+<p class="note">You need the password you chose for it. Without it, nobody can open the file. Keep the file and the password apart.</p>
+<h2>The kit still works</h2>
+<ol><li>Copy the <code>.gpg</code> file to the kit, for example with a USB stick.</li>
+<li>Open the folder with the file on the kit’s own screen. In the menu, choose <strong>Tools</strong>, then <strong>Open Current Folder in Terminal</strong>.</li>
+<li>Type this, with the name of your file, and press Enter:<pre>sudo kit-care restore survival-kit-critical-….tar.zst.gpg</pre></li>
+<li>Type <code>yes</code>, then the backup’s password.</li></ol>
+<p>This puts back messages, channels, codes, sign-ins, TV channels, phone alerts and the message board. It takes about a minute. What was there before is kept in <code>/var/backups</code>, and it returns by itself if a service does not start or the kit loses power in between. After a power cut, <strong>Backup, updates &amp; power</strong> says what happened. The administration password and the networks stay as they are.</p>
+<p>To go back to what was there before the restore, use the folder that the restore named:<pre>sudo kit-care undo /var/backups/kit-before-restore-…</pre></p>
+<p>If a warning about a restore stays on <strong>Backup, updates &amp; power</strong>, follow its steps. It goes away only when you select <strong>I have dealt with this</strong>.</p>
+<h2>The Raspberry Pi or its drive is new</h2>
+<ol><li>You also need the <strong>offline installer</strong>. Make one on any working kit, under Backup, updates &amp; power.</li>
+<li>Put this <code>.gpg</code> file in the installer’s folder <code>3-your-settings</code>.</li>
+<li>Open <code>START-HERE.html</code> there and follow it. On a new kit, the networks, the administration password and the radio page’s settings come back too.</li></ol>
+<h2>Check it</h2>
+<ul><li>Open Messages, and look for your channels.</li><li>Sign in to Kit Administration.</li></ul>

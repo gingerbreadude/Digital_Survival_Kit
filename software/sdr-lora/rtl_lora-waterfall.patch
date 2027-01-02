@@ -1,0 +1,125 @@
+--- a/src/device_rtl.c
++++ b/src/device_rtl.c
+@@ -5,11 +5,15 @@
+ #include <pthread.h>
+ #include <rtl-sdr.h>
+ #include <signal.h>
++#include <stddef.h>
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/socket.h>
++#include <sys/un.h>
+ #include <time.h>
++#include <unistd.h>
+ 
+ #include "device_stream.h"
+ #include "logging.h"
+@@ -35,6 +39,10 @@
+     double rate; // the actually-set (snapped) rate
+     volatile sig_atomic_t stop;
+     FILE *record; // -R: raw cf32 tee, NULL when not recording
++    uint32_t center;
++    int tap; // Survival Kit: a waterfall may look at the raw samples, -1 when not asked for
++    struct sockaddr_un viewer;
++    socklen_t viewer_len;
+ 
+     pthread_t reader;
+     struct stream st;    // shared back-end plumbing (device_stream.h)
+@@ -76,6 +84,51 @@
+     return best;
+ }
+ 
++/* Survival Kit addition. Hands about ten short slices a second of the raw
++ * samples to whoever is bound to the abstract socket named in KIT_IQ_SOCKET:
++ * u32 rate, u32 center, then 8192 bytes as the dongle sent them. Nobody there,
++ * or too slow: the slice is lost. It never waits and never changes a sample. */
++#define TAP_BYTES 8192
++#define TAP_PER_SECOND 10
++
++static void tap_open(struct rtl_device *s)
++{
++    const char *name = getenv("KIT_IQ_SOCKET");
++    size_t n = name ? strlen(name) : 0;
++
++    s->tap = -1;
++    if (n == 0 || n > sizeof(s->viewer.sun_path) - 1)
++        return;
++    memset(&s->viewer, 0, sizeof(s->viewer));
++    s->viewer.sun_family = AF_UNIX;
++    memcpy(s->viewer.sun_path + 1, name, n); // leading zero byte: abstract
++    s->viewer_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n);
++    s->tap = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
++}
++
++static void tap_send(const struct rtl_device *s, const unsigned char *buf, uint32_t len)
++{
++    unsigned char packet[8 + TAP_BYTES];
++    uint32_t rate = (uint32_t)s->rate;
++
++    if (s->tap < 0 || rate == 0 || len < TAP_BYTES)
++        return;
++    uint32_t slices = (uint32_t)((double)len / 2.0 / rate * TAP_PER_SECOND + 0.5);
++    if (slices < 1)
++        slices = 1;
++    if (slices > len / TAP_BYTES)
++        slices = len / TAP_BYTES;
++    memcpy(packet, &rate, 4);
++    memcpy(packet + 4, &s->center, 4);
++    for (uint32_t i = 0; i < slices; i++)
++    {
++        size_t at = (size_t)(len / slices) * i & ~(size_t)1; // whole I/Q pairs
++        memcpy(packet + 8, buf + at, TAP_BYTES);
++        if (sendto(s->tap, packet, sizeof(packet), MSG_DONTWAIT | MSG_NOSIGNAL, (const struct sockaddr *)&s->viewer, s->viewer_len) < 0)
++            return; // most of the time: nobody is looking
++    }
++}
++
+ /* Called on librtlsdr's event thread for every completed bulk transfer. Keep it
+  * short: converting, teeing and enqueueing is all that may happen here, because
+  * the next transfer is only re-posted after this returns (the other buffers
+@@ -85,6 +138,7 @@
+     struct rtl_device *s = (struct rtl_device *)ctx;
+     size_t m = len / 2;
+ 
++    tap_send(s, buf, len);
+     for (size_t i = 0; i < m; i++)
+     {
+         // bytes are centered at 127; scale to +/-1.0 full scale like a file
+@@ -139,6 +193,8 @@
+ 
+ static void rtl_free(struct rtl_device *s)
+ {
++    if (s->tap >= 0)
++        close(s->tap);
+     stream_free(&s->st);
+     free(s->conv);
+     free(s);
+@@ -230,6 +286,10 @@
+         return NULL;
+     }
+ 
++    s->rate = rate;
++    s->center = (uint32_t)(center_hz + 0.5);
++    tap_open(s);
++
+     pthread_mutex_init(&s->st.lock, NULL);
+     pthread_cond_init(&s->st.cond, NULL);
+     s->st.ring_cap = (size_t)(rate * RTL_RING_SECONDS);
+@@ -254,7 +314,6 @@
+ 
+     s->base.ops = &rtl_ops;
+     s->dev = dev;
+-    s->rate = rate;
+ 
+     s->reader_started = pthread_create(&s->reader, NULL, rtl_reader, s) == 0;
+     if (!s->reader_started)
+--- /dev/null
++++ b/SURVIVAL-KIT.md
+@@ -0,0 +1,5 @@
++Changed for the Survival Kit on 2027-01-01: src/device_rtl.c can hand short slices of the raw samples to a
++waterfall, over the abstract Unix socket named in the environment variable KIT_IQ_SOCKET. Without that variable it
++works exactly like the original. Decoding is not touched. Same license as the original, see LICENSE.md.
++
++Build: make rtl

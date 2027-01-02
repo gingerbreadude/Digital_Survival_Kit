@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Colors &amp; themes</title><link rel="stylesheet" href="/maps/maps-polished.css"><link rel="stylesheet" href="/home-button.css"><link rel="stylesheet" href="/bar/nav.css"><link rel="stylesheet" href="/themes/themes.css"></head><body><main class="shell admin-page">
+<header class="hero"><div><p class="eyebrow"><a href="/" class="kit-home-button">Kit Home</a></p><h1>Colors &amp; themes</h1><p class="intro">Your choice changes the kit only on this device, in this browser.</p></div></header>
+<section id="look-note" class="panel" role="status" hidden></section>
+<section class="panel"><h2>Choose a theme</h2><div id="looks" class="looks"></div></section>
+<section class="panel"><h2>Your own theme</h2><p>Open a theme file, or make a theme here. It stays on this device.</p>
+<p><label class="look-file">Open a theme file <input type="file" id="look-open" accept=".json,application/json"></label></p>
+<form id="own"><p><label>Name <input id="own-name" maxlength="30" autocomplete="off"></label></p>
+<div class="look-colors"><label><input type="color" id="own-bg"> Page</label><label><input type="color" id="own-panel"> Boxes</label><label><input type="color" id="own-text"> Text</label><label><input type="color" id="own-accent"> Links and buttons</label><label><input type="color" id="own-second"> Second color</label></div>
+<p><label class="look-file">Logo <input type="file" id="own-logo" accept="image/png,image/jpeg,image/webp"></label> <button type="button" id="no-logo" hidden>Remove logo</button></p>
+<p><label class="look-file">Background picture <input type="file" id="own-background" accept="image/png,image/jpeg,image/webp"></label> <button type="button" id="no-background" hidden>Remove background</button></p>
+<p id="own-hard" class="warn" role="status"></p>
+<div class="join-tools"><button class="primary">Use this theme</button><button type="button" id="own-save">Save as a file</button><button type="button" id="own-share" hidden>Share with everyone</button></div></form></section>
+<section class="panel" id="boss" hidden><h2>For everyone</h2><p><label>Default theme <select id="boss-default"></select></label></p><p class="muted">Devices that have not chosen a theme use the default.</p><ul id="boss-list" class="care-list"></ul></section>
+</main><script src="/themes/themes.js"></script></body></html>

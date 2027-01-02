@@ -93,6 +93,7 @@ def settle(joined, saved, before):
         net["since"], net["known"] = last.get("since", int(time.time())), choice is not None
         net["waits"] = saved["new"] == "ask" if choice is None else saved["known"] == "ask" and not last.get("answered") and net["id"] not in saved.get("answered", ())
         net["answered"] = choice is not None and not net["waits"]
+        net["kits"] = bool((choice or {}).get("kits"))
         net.update({k: (choice or {**NEW, "mode": "serve" if saved["new"] == "open" else "use"})[k] for k in NEW})
 
 
@@ -104,6 +105,10 @@ def rules(joined, hotspots):
     for net in joined:
         choice, on = {**net, **(NEW if net["waits"] else {})}, f'iifname "{net["device"]}"'
         lines.append(f"{on} tcp dport 22 " + ("accept" if choice["ssh"] else "drop"))
+        if net.get("kits") and not net["waits"]:          # Linked kits. Without the link code, this port answers nothing
+            lines += [f"{on} tcp dport 8470 accept", f"{on} udp dport 8470 accept"]
+        else:                                             # Also where the kit's pages are open to everyone
+            lines += [f"{on} tcp dport 8470 drop", f"{on} udp dport 8470 drop"]
         if choice["mode"] == "serve" and not choice["only"]:
             lines.append(f"{on} accept")
             continue
@@ -168,12 +173,17 @@ def choose(saved, wanted, seen):
     if action == "keep":                          # A known network keeps its own settings; a new one stays closed
         saved.setdefault(key, {"name": here[key]["name"], "kind": here[key]["kind"], **NEW}) if key in here else None
         return
+    if action == "kits":                          # A network nobody decided about keeps the kit's pages closed
+        if key not in here:
+            sys.exit("The kit is not on that network.")
+        saved.setdefault(key, {"name": here[key]["name"], "kind": here[key]["kind"], **NEW, **({"mode": "serve"} if habits["new"] == "open" else {})})["kits"] = wanted.get("on") is True
+        return
     mode, only = wanted.get("mode"), wanted.get("only", [])
     if action != "set" or mode not in ("serve", "use") or not isinstance(only, list) or len(only) > 32:
         sys.exit("That choice is not valid.")
     only = [str(ipaddress.ip_network(str(n)[:50], strict=False)) for n in only]
     about = here.get(key) or saved[key]
-    saved[key] = {"name": about["name"], "kind": about["kind"], "mode": mode, "ssh": wanted.get("ssh") is not False, "only": only}
+    saved[key] = {"name": about["name"], "kind": about["kind"], "mode": mode, "ssh": wanted.get("ssh") is not False, "only": only, "kits": bool(saved.get(key, {}).get("kits"))}
     while len(saved) > 60:
         saved.pop(next(k for k in saved if k not in here))
 

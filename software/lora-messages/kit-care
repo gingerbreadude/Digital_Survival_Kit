@@ -1,0 +1,1876 @@
+#!/usr/bin/python3 -I
+"""Looks after the kit: backups, updates, and turning it off. Runs as root.
+
+  sudo kit-care                       what was done last
+  sudo kit-care backup [FOLDER]       settings, messages and keys in one file, locked with a password you choose
+  sudo kit-care installer [FOLDER]    everything to turn a blank Raspberry Pi into this kit, without internet. No private data
+  sudo kit-care full FOLDER           both of these, with all maps, videos, library archives and shared files, to move to a new drive
+  sudo kit-care content FOLDER        copy the maps, videos, archives and files from a full backup back onto this kit
+  sudo kit-care restore FILE          put Messages, sign-ins and the message board back from a backup. On a new kit, also its networks and passwords
+  sudo kit-care check                 look for updates (internet)
+  sudo kit-care update                install them (internet)
+  sudo kit-care file FILE             install from a .deb, .zip or .tar file, without internet
+  sudo kit-care bundle FOLDER         save the waiting updates in one file, for a kit set up the same way that has no internet
+Kit Administration asks for the same jobs through a request file, which is checked again here."""
+from contextlib import contextmanager
+import contextlib
+import fcntl
+import getpass
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+from threading import Thread
+import time
+from urllib.error import HTTPError
+from urllib.request import urlopen
+import zipfile
+
+sys.path.insert(0, os.environ.get("KIT_CARE_CODE", "/opt/kit-mesh"))
+sys.dont_write_bytecode = True
+from kit_care import ACCEPTED, TITLES, disks, drives
+import kit_drive
+import kit_rescue
+try:
+    import kit_guard
+except ImportError:                                             # While an update is half in place
+    kit_guard = None
+
+ROOT = Path(os.environ.get("KIT_CARE_ROOT", "/"))
+CARE = ROOT / "var/lib/kit-care"
+FILES, WORK, BEFORE, STATE = CARE / "files", CARE / "work", CARE / "before", CARE / "state.json"
+REQUEST = Path(os.environ.get("KIT_CARE_REQUEST", "/run/kit-mesh/care-request.json"))
+UPLOADS = ROOT / "var/lib/kit-mesh/update"
+LISTS, KEYS = ROOT / "var/lib/apt/lists", ROOT / "usr/share/keyrings"
+PASSWORDS = ROOT / "etc/nginx/.kiwix-users"
+LOG = ROOT / "var/log/kit-care.log"
+SHARE = CARE / "share.json"                                       # The network share, with its password. Root only
+PLAN = CARE / "restore.json"                                     # How far a restore is. Only there while one is unfinished
+NEW_KIT = CARE / "new-kit"                                      # Made by the offline installer
+SITE = os.environ.get("KIT_CARE_SITE", "http://127.0.0.1")
+PATHS = {"PATH": os.environ.get("KIT_CARE_PATH", "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"), "LC_ALL": "C.UTF-8", "HOME": "/root",
+         "DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_MODE": "l", "APT_LISTCHANGES_FRONTEND": "none"}
+APT = ["apt-get", "-y", "-q", "-o", "DPkg::Lock::Timeout=120", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+OFFLINE = ["-o", "Acquire::http::Proxy=http://127.0.0.1:9", "-o", "Acquire::https::Proxy=http://127.0.0.1:9", "-o", "Acquire::Retries=0"]
+SANE = 1798000000                                               # December 2026. An older clock is wrong
+FOLDER = "Survival Kit"                                         # For updates, on a USB drive
+RESCUE, KIT_ZIP = "Survival Kit Recovery", "survival-kit-offline-installer.zip"      # A folder on a drive, or one file to download
+HOW_TO = "How to put your settings back.html"
+YOURS, KEPT, VIDEOS, SO_FAR, EARLIER = "3-your-settings", "4-maps-videos-library", "video-library.sqlite3", "so-far.txt", "earlier-versions"
+CONTENT = [("var/www/survival-kit/maps", "*.pmtiles"), ("var/www/survival-kit/topo", "*.pdf"), ("var/cache/kit-map-public", "**/*"), ("srv/kiwix/zim", "**/*"), ("srv/kit-videos", "**/*"), ("srv/kit-files", "**/*")]
+KEEP = 3
+LARGEST, MOST = 8 << 30, 60000                                  # Of an unpacked update
+UNITS = ("nginx", "kit-login", "kit-mesh", "kit-board", "kit-health", "kit-video", "kit-clock", "kit-map-admin", "kit-downloads", "kit-gps-position",
+         "kiwix", "ntfy", "kit-tv", "survival-kit-radio", "NetworkManager", "ssh", "chrony", "gpsd.socket")
+PAGES = ("/", "/mesh/", "/login/", "/maps/", "/health/", "/library/", "/radio/", "/board/", "/tv/", "/manager/")
+MINE = ("kit-mesh", "kit-login", "kit-network", "kit-https", "ntfy", "kit-video", "kit-care", "kit-tv", "kit-map-admin", "kit-power", "kit-time")       # State folders that go into a backup
+BACK = {"kit-mesh": "kit-mesh", "kit-login": "kit-login", "ntfy": "ntfy", "kit-https": "root", "kit-board": "kit-board", "kit-tv": "kit-tv"}      # And come back out, with their owner
+
+
+class Stop(Exception):
+    """A reason a person can read."""
+
+
+def run(*command, check="", **more):
+    done = subprocess.run([str(c) for c in command], env=PATHS, **{"capture_output": True, "text": True, **more})
+    if check and done.returncode:
+        log(f"{command[0]}: {str(done.stderr or done.stdout or '')[-1500:]}")
+        raise Stop(check)
+    return done
+
+
+def log(text):
+    try:
+        if LOG.exists() and LOG.stat().st_size > 4 << 20:
+            LOG.replace(LOG.with_suffix(".old"))
+        with open(os.open(LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a") as out:
+            out.write(time.strftime("%F %T ") + text.rstrip() + "\n")
+    except OSError:
+        pass
+
+
+def load():
+    try:
+        found = json.loads(STATE.read_text())
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(**changes):
+    """The page reads this file, so no secrets go into it."""
+    state = {**load(), **changes, "attention": attention()}
+    draft = STATE.with_suffix(".new")
+    draft.write_text(json.dumps(state))
+    draft.chmod(0o644)
+    draft.replace(STATE)
+
+
+def step(text, percent=None, detail=""):
+    job = load().get("job") or {}
+    if job.get("step") != text:
+        log(text)
+        if sys.stdout.isatty():
+            print(text + "…")
+    save(job={**job, "step": text, "percent": percent, "detail": detail})
+
+
+def tell(what, more=""):
+    """Into the audit log, as something the kit did itself."""
+    if kit_guard:
+        kit_guard.noted("", "", "", what, more[:110])
+
+
+@contextmanager
+def job(what):
+    save(job={"what": what, "state": "working", "step": "Starting", "percent": None, "began": time.time(), "said": ""})
+    told = {"said": "Done.", "worry": False}
+    try:
+        yield told
+        save(job={**load()["job"], "state": "done", "percent": None, "ended": time.time(), **told})
+        if what not in ("look", "share", "check"):
+            tell(TITLES.get(what, "Check after an update") + ": " + ("done, with a warning" if told["worry"] else "done"), told["said"] if told["worry"] else "")
+    except Exception as error:
+        why = str(error) if isinstance(error, Stop) else "Something unexpected happened. Details are in /var/log/kit-care.log."
+        log(f"FAILED {what}: {type(error).__name__}: {error}")
+        save(job={**load()["job"], "state": "failed", "percent": None, "ended": time.time(), "said": why})
+        if what not in ("look", "share", "check"):
+            tell(TITLES.get(what, "Check after an update") + ": failed", why)
+        raise Stop(why) from error
+    finally:
+        if what != "look":
+            for left in WORK.glob("tmp-*"):
+                shutil.rmtree(left, ignore_errors=True)
+
+
+def folders():
+    CARE.mkdir(mode=0o755, parents=True, exist_ok=True)
+    for path in (WORK, BEFORE):
+        path.mkdir(mode=0o700, exist_ok=True)
+    FILES.mkdir(mode=0o500, exist_ok=True)
+    if os.geteuid() == 0:
+        try:                                                    # The web server hands these out to signed-in admins. No other service can read them
+            os.chown(FILES, pwd.getpwnam("www-data").pw_uid, 0)
+        except KeyError:
+            pass
+
+
+def scratch():
+    return Path(tempfile.mkdtemp(prefix="tmp-", dir=WORK))
+
+
+def room(path, size, where="The kit"):
+    about = os.statvfs(path)
+    if about.f_bavail * about.f_frsize < size:
+        raise Stop(f"{where} does not have enough free space. It needs {size / 1e9:.1f} GB.")
+
+
+# USB drives ---------------------------------------------------------------------
+@contextmanager
+def drive(path):
+    """The folder of a USB drive, mounted for as long as it is needed. Only drives that can be unplugged."""
+    about = next((d for d in drives() if d["path"] == path), None)
+    if about is None:
+        raise Stop("That drive is not connected.")
+    if about["mount"]:
+        yield Path(about["mount"])
+        os.sync()
+        return
+    place = Path(tempfile.mkdtemp(prefix="kit-care-drive-", dir="/run"))
+    try:
+        run("mount", "-o", "nosuid,nodev,noexec", path, place, check="The kit could not open that drive. Check it on a computer.")
+        try:
+            yield place
+        finally:
+            os.sync()
+            for _ in range(10):
+                if run("umount", place).returncode == 0:
+                    break
+                time.sleep(1)
+    finally:
+        try:
+            place.rmdir()
+        except OSError:
+            pass
+
+
+def folder_on(place, *names):
+    """Opens (or makes) the kit's folder on a drive, without following links that someone put there."""
+    at = os.open(place, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in names:
+            try:
+                os.mkdir(name, 0o755, dir_fd=at)
+            except FileExistsError:
+                pass
+            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+            os.close(at)
+            at = inner
+        return at
+    except OSError:
+        os.close(at)
+        raise Stop("The kit cannot write there.") from None
+
+
+def shared():
+    try:
+        return json.loads(SHARE.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+@contextmanager
+def share(about=None):
+    """The network folder an admin entered, mounted for as long as it is needed. Its password stays with root."""
+    about = about or shared()
+    if not about:
+        raise Stop("No network share is set up yet.")
+    place, secret = Path(tempfile.mkdtemp(prefix="kit-care-share-", dir="/run")), Path(tempfile.mktemp(prefix="kit-care-login-", dir="/run"))
+    try:
+        with open(os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
+            out.write(f"username={about['user']}\npassword={about['password']}\n" + (f"domain={about['domain']}\n" if about.get("domain") else ""))
+        login = f"credentials={secret}" if about["user"] else "guest"
+        done = run("timeout", "40", "mount", "-t", "cifs", "-o", f"{login},nosuid,nodev,noexec,uid=0,gid=0,file_mode=0600,dir_mode=0700,nounix,soft", f"//{about['server']}/{about['share']}", place)
+        if done.returncode:
+            log("share: " + done.stderr.strip()[-300:])
+            said = done.stderr.lower()
+            raise Stop("The network share refused that name or password." if "permission denied" in said or "(13)" in said else "There is no share with that name on that server." if "no such file" in said or "(2)" in said
+                       else "The kit cannot reach that server. Check its address, and that the kit is on the same network.")
+        try:
+            top = place
+            for part in Path(about["folder"]).parts:
+                top = top / part
+                if not top.is_dir():
+                    raise Stop(f"The folder {about['folder']} is not on that share.")
+            yield top
+        finally:
+            os.sync()
+            for _ in range(10):
+                if run("umount", place).returncode == 0:
+                    break
+                time.sleep(1)
+    finally:
+        secret.unlink(missing_ok=True)
+        try:
+            place.rmdir()
+        except OSError:
+            pass
+
+
+def set_share(address, user, password):
+    """\\\\server\\share\\folder, as people type it. It is opened once before it is kept."""
+    parts = [p for p in re.split(r"[\\/]+", re.sub(r"^smb:", "", address.strip(), flags=re.I)) if p]
+    if len(parts) < 2 or not re.fullmatch(r"[A-Za-z0-9._-]{1,253}", parts[0]) or any(p in (".", "..") or not re.fullmatch(r"[^\x00-\x1f,\"*?<>|:]{1,200}", p) for p in parts[1:]):
+        raise Stop("Enter the share like this: \\\\server\\share\\folder")
+    if any(not c.isprintable() for c in user + password) or len(user) > 200:
+        raise Stop("That name or password has characters that cannot be used.")
+    domain, name = user.split("\\", 1) if "\\" in user else ("", user)
+    about = {"server": parts[0], "share": parts[1], "folder": "/".join(parts[2:]), "user": name, "domain": domain, "password": password}
+    with job("share") as told:
+        with share(about) as top:
+            test = top / f".kit-test-{os.getpid()}"
+            try:
+                test.write_text("test")
+                test.unlink()
+            except OSError:
+                raise Stop("The kit can open that share, but may not write there.") from None
+            free = free_at(top)
+        draft = SHARE.with_suffix(".new")
+        draft.unlink(missing_ok=True)
+        with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
+            json.dump(about, out)
+        draft.replace(SHARE)
+        save(share="\\\\" + "\\".join(parts), room={"where": "share", "free": free, "at": time.time()})
+        told["said"] = "The network share works, and the kit can write there."
+
+
+def free_at(top):
+    about = os.statvfs(top)
+    return about.f_bavail * about.f_frsize
+
+
+@contextmanager
+def opened(where):
+    with (share() if where == "share" else drive(where) if where.startswith("/dev/") else named(where)) as top:
+        yield top
+
+
+def spot(where):
+    return "kit" if where == "kit" else "share" if where == "share" else "drive"
+
+
+# Backups ------------------------------------------------------------------------
+def snapshot(target):
+    """Copies the services' own data. Databases are copied while they are in use, without tearing."""
+    for name in MINE:
+        source = ROOT / "var/lib" / name
+        if not source.is_dir() or source.is_symlink():
+            continue
+        for here, inside, files in os.walk(source):
+            here = Path(here)
+            if here == source:
+                inside[:] = [d for d in inside if d not in (("update",) if name == "kit-mesh" else ("files", "work", "before", "recovery") if name == "kit-care" else ("work",) if name == "kit-map-admin" else ("videos",))]
+            there = target / "var/lib" / name / here.relative_to(source)
+            there.mkdir(parents=True, exist_ok=True)
+            about = here.stat()
+            os.chmod(there, stat.S_IMODE(about.st_mode) | 0o700)
+            if os.geteuid() == 0:
+                os.chown(there, about.st_uid, about.st_gid)
+            for file in files:
+                old, new = here / file, there / file
+                try:
+                    about = old.lstat()
+                    if not stat.S_ISREG(about.st_mode) or file.endswith(("-wal", "-shm", "-journal")):
+                        continue
+                    with open(old, "rb") as stream:
+                        database = stream.read(16) == b"SQLite format 3\0"
+                    if database:
+                        source_db, target_db = sqlite3.connect(f"file:{old}?mode=ro", uri=True, timeout=20), sqlite3.connect(new)
+                        try:
+                            source_db.backup(target_db)
+                        finally:
+                            source_db.close()
+                            target_db.close()
+                        os.chmod(new, stat.S_IMODE(about.st_mode))
+                    else:
+                        shutil.copy2(old, new)
+                    if os.geteuid() == 0:
+                        os.chown(new, about.st_uid, about.st_gid)
+                except FileNotFoundError:                       # Gone meanwhile
+                    pass
+
+
+def collect(target):
+    """One archive with settings and messages, not locked. For root's eyes only."""
+    room(CARE, 3 << 30)
+    before = {u for u in UNITS if run("systemctl", "is-active", "-q", u).returncode == 0}
+    try:
+        run("kit-backup", "create", "critical", target, check="The kit could not collect its settings. Details are in /var/log/kit-care.log.")
+    finally:                                                    # It pauses some services. Whatever happened to it, they have to run again
+        for unit in [u for u in UNITS if u in before and run("systemctl", "is-active", "-q", u).returncode]:
+            log(f"{unit} was not running after the settings were collected, and is started again")
+            run("systemctl", "restart", unit)
+    return next(target.glob("survival-kit-critical-*.tar.zst"))
+
+
+@contextmanager
+def gpg(password):
+    """A command that locks or opens files with a password. It never appears in the list of running programs."""
+    home = tempfile.mkdtemp(prefix="kit-gpg-", dir="/run" if os.access("/run", os.W_OK) else None)
+
+    def command(*words, **more):
+        out, into = os.pipe()
+        os.write(into, password.encode() + b"\n")
+        os.close(into)
+        try:
+            return subprocess.Popen(["gpg", "--homedir", home, "--batch", "--yes", "--quiet", "--no-options", "--pinentry-mode", "loopback", "--passphrase-fd", str(out), *map(str, words)],
+                                    env=PATHS, pass_fds=(out,), stderr=subprocess.PIPE, **more)
+        finally:
+            os.close(out)
+    try:
+        yield command
+    finally:
+        run("gpgconf", "--homedir", home, "--kill", "all")
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def running(units):
+    """Those of these services that run, or should: one that failed may only need its data back. One that is off stays off."""
+    return [u for u in units if run("systemctl", "is-active", u).stdout.strip() in ("active", "activating", "reloading", "failed")]
+
+
+def start(units):
+    return run("systemctl", "start", *units) if units else None
+
+
+def good_password(password):
+    if not isinstance(password, str) or not 10 <= len(password) <= 200 or not password.isprintable():
+        raise Stop("Choose a backup password of at least 10 characters.")
+
+
+def lock(plain, place, name, password, mode=0o400):
+    """Writes the locked copy, then reads it back. place is an open folder."""
+    draft = name + ".part"
+    try:
+        out = os.open(draft, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=place)
+    except OSError:
+        raise Stop("The kit cannot write there.") from None
+    try:
+        with gpg(password) as command:
+            step("Locking it with your password")
+            work = command("--cipher-algo", "AES256", "--s2k-digest-algo", "SHA512", "--s2k-count", "65011712", "--compress-algo", "none", "--output", "-", "--symmetric", plain, stdout=out)
+            said = work.communicate()[1]
+            if work.returncode:
+                log("gpg: " + said.decode(errors="replace")[-500:])
+                raise Stop("The backup could not be written. The drive may be full or was unplugged.")
+            try:
+                os.fsync(out)
+                os.posix_fadvise(out, 0, 0, os.POSIX_FADV_DONTNEED)      # So the check reads the drive, not memory
+            except OSError:
+                raise Stop("The backup could not be written. The drive may be full or was unplugged.") from None
+            step("Checking the copy")
+            os.lseek(out, 0, os.SEEK_SET)
+            work = command("--decrypt", stdin=out, stdout=subprocess.PIPE)
+            opened = subprocess.run(["sha256sum"], stdin=work.stdout, env=PATHS, capture_output=True, text=True)
+            work.stdout.close()
+            work.wait()
+            with open(plain, "rb") as stream:
+                right = hashlib.file_digest(stream, "sha256").hexdigest()
+            if work.returncode or opened.stdout.split()[:1] != [right]:
+                raise Stop("The copy does not match what was written, so it was deleted. Try another drive.")
+        size = os.fstat(out).st_size
+        os.rename(draft, name, src_dir_fd=place, dst_dir_fd=place)
+        try:
+            os.fsync(place)
+        except OSError:                                         # A network share has no such thing for folders
+            pass
+        return size
+    except BaseException:
+        try:
+            os.unlink(draft, dir_fd=place)
+        except OSError:
+            pass
+        raise
+    finally:
+        os.close(out)
+
+
+def listed():
+    return [{"name": p.name, "size": p.stat().st_size, "at": p.stat().st_mtime} for p in sorted(FILES.glob("survival-kit-*.gpg"), reverse=True)]
+
+
+def guide(kind, place):
+    """The written steps beside what was made. Without them it is still good."""
+    try:
+        user = run("systemctl", "show", "-p", "User", "--value", "survival-kit-radio").stdout.strip()
+        place.unlink(missing_ok=True)
+        place.write_text(kit_rescue.guide(Path((ROOT / "opt/kit-mesh/source").read_text().strip()), kind, {"user": user}))
+    except OSError as error:
+        log(f"instructions: {error}")
+
+
+def instructions():
+    """For the drives, which cannot carry a page that every computer opens. The page offers these to download."""
+    for name, kind in (("How to use a drive for a new Pi.html", "drive"), ("How to use a clone.html", "clone"), (HOW_TO, "settings")):
+        guide(kind, FILES / name)
+
+
+def write_backup(place, password, mode=0o600):
+    """Settings and messages, locked, into an open folder."""
+    step("Collecting settings and messages")
+    plain = collect(scratch())
+    about = os.fstatvfs(place)
+    if about.f_bavail * about.f_frsize < plain.stat().st_size + (1 << 20):
+        raise Stop("There is not enough free space for the backup.")
+    name = plain.name + ".gpg"
+    size = lock(plain, place, name, password, mode)
+    plain.unlink()
+    return name, size
+
+
+def backup(where, password):
+    good_password(password)
+    with job("backup") as told:
+        if where == "kit":
+            place = os.open(FILES, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                name, size = write_backup(place, password, 0o400)
+                if os.geteuid() == 0:
+                    os.chown(name, FILES.stat().st_uid, 0, dir_fd=place)
+            finally:
+                os.close(place)
+            for old in sorted(FILES.glob("survival-kit-*.gpg"), reverse=True)[KEEP:]:
+                old.unlink()
+            told["said"] = "The backup is on the kit. Download it now: if this drive fails, a copy on the kit is lost too."
+        else:
+            with opened(where) as top:
+                place = folder_on(top, RESCUE, YOURS)
+                try:
+                    name, size = write_backup(place, password)
+                finally:
+                    os.close(place)
+                guide("settings", top / RESCUE / YOURS / "READ-ME.html")
+            told["said"] = f"The configuration backup is saved, in {RESCUE}, folder {YOURS}." + (" You can unplug the drive now." if where.startswith("/dev/") else "")
+        save(backups=listed(), last_backup={"at": time.time(), "name": name, "size": size, "where": spot(where)}, sizes=sizes())
+
+
+@contextmanager
+def named(where):
+    yield Path(where)
+
+
+def settle_new(stage):
+    """On a kit that was just rebuilt: the administration password, networks, radio page and hardware choices too."""
+    back = []
+    users = stage / "etc/nginx/.kiwix-users"
+    if users.is_file() and users.stat().st_size:
+        live = PASSWORDS.stat()
+        shutil.copy(users, PASSWORDS)
+        os.chown(PASSWORDS, live.st_uid, live.st_gid)
+        PASSWORDS.chmod(stat.S_IMODE(live.st_mode))
+        back.append("the administration password")
+    nets, live = stage / "etc/NetworkManager/system-connections", ROOT / "etc/NetworkManager/system-connections"
+    if nets.is_dir() and any(nets.iterdir()):
+        hotspot = lambda f: re.search(r"^mode=ap$", f.read_text(errors="replace"), re.M)
+        if any(hotspot(f) for f in nets.glob("*")):             # The one from the backup replaces the new one
+            for old in live.glob("*"):
+                if hotspot(old):
+                    run("nmcli", "con", "delete", (re.search(r"^uuid=(.+)$", old.read_text(errors="replace"), re.M) or ["", old.stem])[1])
+                    old.unlink(missing_ok=True)
+            (ROOT / "var/lib/kit-new/hotspot.txt").unlink(missing_ok=True)
+        for file in nets.glob("*"):
+            if file.is_file():
+                shutil.copyfile(file, live / file.name)
+                (live / file.name).chmod(0o600)
+        run("nmcli", "con", "reload")
+        back.append("networks")
+    for name in ("pins.json", "wifi-radio", "hotspot-2ghz"):
+        if (stage / "etc/kit-mesh" / name).is_file():
+            shutil.copyfile(stage / "etc/kit-mesh" / name, ROOT / "etc/kit-mesh" / name)
+    run("systemctl", "restart", "kit-fan")
+    run("kit-pins", "start")
+    radio = next(stage.glob("home/*/sdr-interface/data"), None)
+    there = Path(run("systemctl", "show", "-p", "WorkingDirectory", "--value", "survival-kit-radio").stdout.strip() or "/nonexistent") / "data"
+    if radio and there.is_dir():
+        about = there.stat()
+        halt(["survival-kit-radio"])
+        for file in radio.iterdir():
+            if file.is_file() and not file.name.endswith(".sock"):
+                shutil.copy(file, there / file.name)
+                os.chown(there / file.name, about.st_uid, about.st_gid)
+        run("systemctl", "restart", "survival-kit-radio")
+        back.append("the radio page")
+    for name, owner in (("var/lib/kit-network", None), ("var/lib/kit-map-admin", "kit-map-admin"), ("var/cache/kit-map-public/shared", "kit-map-admin")):
+        if (stage / name).is_dir():
+            shutil.copytree(stage / name, ROOT / name, dirs_exist_ok=True)
+            if owner and os.geteuid() == 0:
+                for here, _, files in os.walk(ROOT / name):
+                    for item in [here, *(os.path.join(here, f) for f in files)]:
+                        shutil.chown(item, owner, owner)
+    run("kit-network", "start")
+    run("systemctl", "restart", "kit-map-admin")
+    run("systemctl", "reload", "nginx")
+    NEW_KIT.unlink(missing_ok=True)
+    return back
+
+
+def restore(file):
+    """Puts the services' data back. What was there is kept, and returns if a service does not start."""
+    file = Path(file).resolve(strict=True)
+    place, old = scratch(), None
+    try:
+        archive = file
+        if file.suffix == ".gpg":
+            archive = place / "backup.tar.zst"
+            with gpg(getpass.getpass("The backup's password: ")) as command, open(archive, "wb") as out:
+                work = command("--decrypt", file, stdout=out)
+                work.communicate()
+                if work.returncode:
+                    raise Stop("The password is wrong, or the file is damaged.")
+        inside = run("tar", "--zstd", "-tf", archive, check="That is not a kit backup.").stdout.split("\n")
+        wanted = [f"var/lib/{n}" for n in BACK if any(line.startswith(f"var/lib/{n}/") for line in inside)] + [n for n in ("board.sqlite3", "etc/kit-mesh/host") if n in inside]
+        fresh = NEW_KIT.exists()
+        if fresh:
+            wanted += [n for n in ("etc/nginx/.kiwix-users", "etc/NetworkManager/system-connections", "etc/kit-mesh/pins.json", "etc/kit-mesh/wifi-radio", "etc/kit-mesh/hotspot-2ghz", "var/lib/kit-network", "var/lib/kit-map-admin", "var/cache/kit-map-public/shared")
+                       if n in inside or n + "/" in inside]
+            wanted += sorted({m[0] for line in inside if (m := re.match(r"home/[\w.-]+/sdr-interface/data/", line))})
+        if "var/lib/kit-mesh" not in wanted:
+            raise Stop("This backup has no Messages data. It was made before backups included it.")
+        old = ROOT / "var/backups" / ("kit-before-restore-" + time.strftime("%Y%m%d-%H%M%S"))
+        stage = old / "new"                                     # Beside the old data and not among the working files, which every start clears
+        stage.mkdir(mode=0o700, parents=True)
+        old.chmod(0o700)
+        run("tar", "--zstd", "--no-same-owner", "-xf", archive, "-C", stage, *wanted, check="The backup could not be unpacked.")
+        if "board.sqlite3" in wanted:
+            (stage / "var/lib/kit-board").mkdir(parents=True, exist_ok=True)
+            shutil.move(stage / "board.sqlite3", stage / "var/lib/kit-board/board.sqlite3")
+        names = [n for n in BACK if (stage / "var/lib" / n).is_dir() and (ROOT / "var/lib" / n).is_dir()]
+        for name in names:                                      # A rebuilt kit may number its users differently
+            about = (ROOT / "var/lib" / name).stat()
+            for here, _, files in os.walk(stage / "var/lib" / name):
+                for item in [here, *(os.path.join(here, f) for f in files)] if os.geteuid() == 0 else []:
+                    os.chown(item, about.st_uid, about.st_gid, follow_symlinks=False)
+            (stage / "var/lib" / name).chmod(stat.S_IMODE(about.st_mode))
+        before = watch()
+        plan = {"old": str(old), "names": names, "services": running(n for n in names if n != "kit-https"), "fresh": fresh, "phase": "replacing", "tries": 0}
+        halt(plan["services"])
+        os.sync()                                               # Everything new is on the drive before the first change
+        note(plan)
+        try:
+            for name in names:                                  # Whole folders change places, so each one is either old or new
+                os.rename(ROOT / "var/lib" / name, old / name)
+                os.rename(stage / "var/lib" / name, ROOT / "var/lib" / name)
+            os.sync()
+            start(plan["services"])
+            time.sleep(float(os.environ.get("KIT_CARE_PAUSE", "12")))
+            if bad := [s for s in plan["services"] if run("systemctl", "is-active", "-q", s).returncode]:
+                raise Stop(f"{', '.join(bad)} did not start with that data")
+            if shut := closed(before[1], 20):                   # It runs, but does its page still open?
+                raise Stop(f"With that data, {' and '.join(shut)} did not open")
+        except BaseException as error:                          # Also Ctrl+C, a full drive or a failing one
+            if plan["services"]:
+                run("systemctl", "stop", *plan["services"])
+            undo(plan)
+            start(plan["services"])
+            log(f"restore: {type(error).__name__}: {error}")
+            raise Stop((str(error) if isinstance(error, Stop) else "The data could not be replaced") + ", so the data from before is back.") from error
+        note({**plan, "phase": "settling"})
+        more = settle(load_plan())
+        wrong = well(before)
+        save(last_restore={"at": time.time(), "wrong": wrong})
+        tell("A backup was restored in the terminal", ", ".join(wrong))
+        print(f"Restored: {', '.join([*names, *more])}. What was there before is in {old}")
+        if wrong:
+            raise Stop(f"Everything from the backup is in place, but {', '.join(wrong)}. Restart the kit. If that does not help, open the admin guide.")
+    finally:
+        shutil.rmtree(place, ignore_errors=True)
+        if old and old.exists() and not PLAN.exists():
+            shutil.rmtree(old / "new", ignore_errors=True)
+            if not any(old.iterdir()):
+                old.rmdir()
+
+
+# A restore keeps a note of how far it is, so a power cut cannot leave half of it ---
+def note(plan):
+    """Written so that it is there completely, or not at all."""
+    draft = PLAN.with_suffix(".new")
+    with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out:
+        json.dump(plan, out)
+        out.flush()
+        os.fsync(out.fileno())
+    draft.replace(PLAN)
+    settled(PLAN.parent)
+
+
+def settled(folder):
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def load_plan():
+    try:
+        plan = json.loads(PLAN.read_text())
+        return plan if plan["phase"] in ("replacing", "settling") and all(n in BACK for n in plan["names"]) and Path(plan["old"]).parent == ROOT / "var/backups" else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def undo(plan):
+    """Puts the data from before back. It can be cut off too, and simply run again."""
+    old, live = Path(plan["old"]), ROOT / "var/lib"
+    for name in plan["names"]:
+        if not (old / name).is_dir():                           # Not replaced yet, or already back
+            continue
+        if (live / name).exists():
+            (old / "refused").mkdir(mode=0o700, exist_ok=True)
+            away = next(p for n in range(1000) if not (p := old / "refused" / (name + (f"-{n}" if n else ""))).exists())
+            os.rename(live / name, away)
+        os.rename(old / name, live / name)
+    os.sync()
+    PLAN.unlink(missing_ok=True)
+    settled(PLAN.parent)
+
+
+def settle(plan):
+    """The rest of a restore, once the services run with their data. Every part can be done twice, so it goes on after a power cut."""
+    stage = Path(plan["old"]) / "new"
+    note({**plan, "tries": plan["tries"] + 1})
+    host = stage / "etc/kit-mesh/host"
+    if host.is_file() and not (ROOT / "etc/kit-mesh/host").exists():
+        shutil.copy(host, ROOT / "etc/kit-mesh/host")
+    more = settle_new(stage) if plan["fresh"] else []
+    run("kit-https", "check")
+    os.sync()
+    PLAN.unlink(missing_ok=True)
+    shutil.rmtree(stage, ignore_errors=True)
+    return more
+
+
+# What an admin has to look at. It is read from files that stay until an admin says it is dealt with, so a restart or a damaged state cannot lose it
+def set_aside(kind, text):
+    """Keeps the note of a restore that the kit could not finish by itself. Nothing that belongs to it is deleted."""
+    name = f"restore-{time.strftime('%Y%m%d-%H%M%S')}.{kind}"
+    away = next(p for n in range(1000) if not (p := CARE / (name + (f"-{n}" if n else ""))).exists())
+    log(f"{text} The note is kept as {away}")
+    PLAN.replace(away)
+    settled(CARE)
+
+
+def unfinished():
+    return sorted(p for p in CARE.glob("restore-*.*") if p.suffix.startswith((".unreadable", ".unfinished")))
+
+
+def attention():
+    found = []
+    for file in unfinished():
+        places = sorted(str(p.parent) for p in (ROOT / "var/backups").glob("kit-before-restore-*/new"))
+        where = places[-1] if places else ""
+        half = [n for n in BACK if where and (Path(where) / n).is_dir()]
+        if file.suffix.startswith(".unreadable"):
+            title, text = "A restore was cut off, and the kit cannot tell how far it was", "Its note is damaged, often because a drive is failing. So the kit changed nothing by itself. Messages, sign-ins or the board may be partly from the backup and partly from before."
+        else:
+            title, text = "Part of a restore did not finish", "Messages and sign-ins are back from the backup. Some networks or other settings are not. The kit tried three times."
+        steps = ["Look at Messages, the board and Accounts. If all is as you expect, select the button below."] if file.suffix.startswith(".unreadable") else []
+        steps += ["Otherwise restore the same backup again. That replaces all of it, whatever state it is in: sudo kit-care restore FILE"]
+        if half:
+            steps += [f"Or go back to the data from before the restore: sudo kit-care undo {where}"]
+        steps += ["Then look at Kit health. If files were damaged, copy a fresh backup to another drive soon."] if file.suffix.startswith(".unreadable") else []
+        found.append({"id": file.name, "at": file.stat().st_mtime, "title": title, "text": text, "steps": steps, "files": [str(file), *([where] if where else [])]})
+    return found
+
+
+def dealt_with(name):
+    """An admin has looked at it. The note stays on the drive under another name."""
+    file = next((f for f in unfinished() if f.name == name), None)
+    if file is None:
+        raise Stop("That is not there any more.")
+    file.replace(file.with_name(file.name.replace(".un", ".seen-un", 1)))
+    log(f"An admin has dealt with {name}")
+    save()
+
+
+def go_back(folder):
+    """Puts the data back that a restore replaced. It uses the same note, so a power cut cannot leave half of it."""
+    old = Path(folder).resolve(strict=True)
+    names = [n for n in BACK if (old / n).is_dir()]
+    if old.parent != (ROOT / "var/backups").resolve() or not old.name.startswith("kit-before-restore-") or not names:
+        raise Stop("That folder holds no data from before a restore. They are in /var/backups, and their names start with kit-before-restore-.")
+    before = watch()
+    plan = {"old": str(ROOT / "var/backups" / old.name), "names": names, "services": running(n for n in names if n != "kit-https"), "fresh": False, "phase": "replacing", "tries": 0}
+    halt(plan["services"])
+    try:
+        note(plan)
+        undo(plan)
+    finally:
+        start(plan["services"])
+    wrong = well(before)
+    print(f"Back as before that restore: {', '.join(names)}. What was there now is in {old}/refused")
+    if wrong:
+        raise Stop(f"The data is back, but {', '.join(wrong)}. Restart the kit.")
+
+
+def recover(early=False):
+    """Clears up after a restore that was cut off. early: at the start of the kit, before its services run."""
+    plan = load_plan()
+    if plan is None:
+        if PLAN.exists():
+            set_aside("unreadable", "The note of an unfinished restore cannot be read: " + PLAN.read_text(errors="replace")[:500])
+            save()
+        return
+    ended = lambda said: save(job={"what": "restore", "state": "failed", "step": "", "percent": None, "began": time.time(), "ended": time.time(), "said": said})
+    if plan["phase"] == "replacing":
+        if not early:
+            halt(plan["services"])
+        undo(plan)
+        shutil.rmtree(Path(plan["old"]) / "new", ignore_errors=True)
+        if not early:
+            start(plan["services"])
+        log("A restore was cut off. The data from before is back.")
+        ended("The kit was turned off while it put a backup back. Everything is as it was before that. Start the restore again.")
+    elif not early:
+        if plan["tries"] >= 3:                                  # Do not try for ever
+            set_aside("unfinished", f"The last part of a restore failed three times. Its files are in {plan['old']}/new.")
+            return ended("Messages and sign-ins are back from the backup, but not all networks and other settings. Restore it again.")
+        settle(plan)
+        ended("The kit was turned off near the end of a restore. It has now finished it, and everything from the backup is back.")
+        save(job={**load()["job"], "state": "done"})
+
+
+def halt(services):
+    """Stops services and makes sure of it. Copying data that a program still writes to could damage it."""
+    if not services:
+        return
+    run("systemctl", "stop", *services)
+    still = [s for s in services if run("systemctl", "is-active", s).stdout.strip() in ("active", "activating", "deactivating", "reloading")]
+    if still:
+        run("systemctl", "start", *services)
+        raise Stop(f"{', '.join(still)} did not stop, so nothing was changed. Restart the kit, then try again.")
+
+
+# The offline installer ----------------------------------------------------------
+def zipped(folder, target):
+    """One file to download. Nothing is squeezed: what is inside already is."""
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as out:
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                out.write(path, f"{RESCUE}/{path.relative_to(folder)}")
+
+
+def fill(folder, get=None):
+    """The parts for a blank Raspberry Pi, into folder."""
+    user = run("systemctl", "show", "-p", "User", "--value", "survival-kit-radio").stdout.strip()
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]*", user):
+        raise Stop("The kit's own user could not be found, so no installer was made.")
+    wifi = next((n for n in run("nmcli", "-g", "NAME", "con", "show").stdout.splitlines() if run("nmcli", "-g", "802-11-wireless.mode", "con", "show", n).stdout.strip() == "ap"), "Survival-Kit-AP")
+    about = {"user": user, "host": os.uname().nodename, "wifi": re.sub(r"[^\w-]", "-", wifi)[:32]}
+    room(CARE, 6 << 30)
+
+    def get(*command):
+        done = run(*command)
+        if done.returncode:
+            log(f"{command[0]}: {(done.stderr or done.stdout)[-1500:]}")
+        return done
+    try:
+        size = kit_rescue.build(ROOT, scratch(), CARE / "recovery", folder, step, get, about)
+        save(ready=kit_rescue.ready(CARE / "recovery"))
+        return size
+    except kit_rescue.Stop as why:
+        raise Stop(str(why)) from None
+
+
+def on_drive(top):
+    folder = top / RESCUE
+    if folder.is_symlink():
+        raise Stop("The kit cannot write there.")
+    folder.mkdir(exist_ok=True)
+    return folder
+
+
+def installer(where):
+    with job("installer") as told:
+        if where == "kit":
+            folder = scratch() / RESCUE
+            folder.mkdir()
+            size = fill(folder)
+            draft = FILES / (KIT_ZIP + ".part")
+            with kit_drive.Watched(step, "Packing it into one file", sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()), lambda: draft.stat().st_size if draft.exists() else 0):
+                zipped(folder, draft)
+            draft.chmod(0o400)
+            if os.geteuid() == 0:
+                os.chown(draft, FILES.stat().st_uid, 0)
+            draft.replace(FILES / KIT_ZIP)
+            told["said"] = "The offline installer is on the kit. Download it now, and keep it somewhere else."
+        else:
+            try:
+                with opened(where) as top:
+                    enough(top, kit_rescue.about_size(CARE / "recovery"))
+                    size = fill(on_drive(top))
+            except OSError as error:
+                log(f"installer: {error}")
+                raise Stop("The kit could not write there. The space may be full, or the connection was lost.") from None
+            told["said"] = f"The offline installer is saved, in the folder {RESCUE}." + (" You can unplug the drive now." if where.startswith("/dev/") else "")
+        save(installer=has_installer(), last_installer={"at": time.time(), "size": size, "where": spot(where)}, sizes=sizes())
+
+
+def verify():
+    """Reads every stored part of the offline installer, and tries the installation on the package list of an empty system."""
+    with job("verify") as told:
+        about = kit_rescue.verify(ROOT, scratch(), CARE / "recovery", step, run)
+        save(sizes=sizes(), ready=about)
+        if about["stage"] in ("checked", "tested"):
+            told["said"] = "Every stored part is undamaged" + (", and the packages install together on an empty system in a trial run." if about["stage"] == "tested" else ". But the trial run of the installation did not pass. Refresh the parts when there is internet.")
+            told["worry"] = about["stage"] != "tested"
+        else:
+            told["worry"], told["said"] = True, f"{len(about['problems'])} part{'s are' if len(about['problems']) != 1 else ' is'} missing or damaged. Connect the kit to the internet and refresh them."
+
+
+def refresh():
+    """Downloads what is missing, damaged or old, and checks all of it."""
+    with job("refresh") as told:
+        room(CARE, 4 << 30)
+        source = Path((ROOT / "opt/kit-mesh/source").read_text().strip())
+        user = run("systemctl", "show", "-p", "User", "--value", "survival-kit-radio").stdout.strip()
+        try:
+            kit_rescue.discard_damaged(CARE / "recovery", step)
+            kit_rescue.fetch(CARE / "recovery", step, run)
+            kit_rescue.packages(ROOT, scratch(), source, CARE / "recovery", Path("/home") / user, step, run)
+        except kit_rescue.Stop as why:
+            save(ready=kit_rescue.ready(CARE / "recovery"), sizes=sizes())
+            raise Stop(str(why)) from None
+        about = kit_rescue.verify(ROOT, scratch(), CARE / "recovery", step, run)
+        save(sizes=sizes(), ready=about)
+        told["worry"] = about["stage"] != "tested"
+        told["said"] = "Everything for the offline installer is on the kit, checked, and passed a trial run." if about["stage"] == "tested" else "The parts are on the kit, but " + (f"{len(about['problems'])} are still missing or damaged." if about["problems"] else "the trial run of the installation did not pass.")
+
+
+def whole(path, about):
+    """The drive an admin chose, if it is still the same one."""
+    disk = next((d for d in disks() if d["path"] == path), None)
+    if disk is None or disk["id"] != about:
+        raise Stop("That drive is not connected any more. Choose it again.")
+    if disk["ro"]:
+        raise Stop("That drive is locked against writing.")
+    return disk
+
+
+def flash(where, about, password, settings):
+    """A drive that turns a new Raspberry Pi into this kit. Erases the drive."""
+    if not isinstance(password, str) or not 8 <= len(password) <= 200 or not password.isprintable():
+        raise Stop("Choose a password of at least 8 characters for the new Pi.")
+    with job("flash") as told:
+        disk = whole(where, about)
+        if disk["size"] < 15 * 10 ** 9:
+            raise Stop("That drive is too small. Use one of 16 GB or more.")
+        backup = FILES / settings if settings and settings in [b["name"] for b in listed()] else None
+        if settings and backup is None:
+            raise Stop("That backup is not on the kit any more. Choose again.")
+        user = run("systemctl", "show", "-p", "User", "--value", "survival-kit-radio").stdout.strip()
+        folder = scratch() / RESCUE                             # Everything is ready before the drive is erased
+        folder.mkdir()
+        fill(folder)
+        try:
+            kit_drive.flash(run, step, disk["path"], disk["mounts"], CARE / "recovery" / kit_rescue.IMAGE, user, password, lambda there: shutil.copytree(folder, there, dirs_exist_ok=True, ignore=shutil.ignore_patterns("1-write-the-drive")), backup)
+        except kit_drive.Stop as why:
+            raise Stop(str(why)) from None
+        os.sync()
+        told["said"] = "The drive is ready. Unplug it, put it in the new Pi, and follow the instructions for it below."
+
+
+def clone(where, about):
+    """This whole kit on another drive. Erases the drive."""
+    with job("clone") as told:
+        disk = whole(where, about)
+        mine = [u for u in UNITS if u not in ("nginx", "NetworkManager", "ssh", "chrony", "gpsd.socket", "kit-mesh")] + ["kit-mesh"]
+        before = watch()
+        on = [u for u in mine if u in before[0]]
+        try:
+            kit_drive.clone(run, step, disk["path"], disk["mounts"], disk["size"], lambda: halt(on), lambda: start(on))
+        except kit_drive.Stop as why:
+            wrong = well(before)
+            raise Stop(str(why) + (f" On this kit, {', '.join(wrong)}. Restart it." if wrong else "")) from None
+        wrong = well(before)
+        told["worry"] = bool(wrong)
+        told["said"] = "The copy of this kit is ready. Unplug the drive, and keep it as safe as the kit itself." + (f" But on this kit, {', '.join(wrong)}. Restart it." if wrong else "")
+
+
+def enough(top, size):
+    if free_at(top) < size:
+        raise Stop(f"There is not enough free space there. This needs about {size / 1e9:.1f} GB, and {free_at(top) / 1e9:.1f} GB is free.")
+
+
+def content():
+    """Maps, videos, archives, shared files and recordings: (file, where it belongs)."""
+    for top, pattern in CONTENT:
+        for path in sorted((ROOT / top).glob(pattern)):
+            inside = path.relative_to(ROOT)
+            if path.is_file() and not path.is_symlink() and not any(p.startswith((".work", ".pending-", ".adding-", ".jobs", ".download", ".topo-")) for p in inside.parts):
+                yield path, inside
+
+
+def sizes():
+    """About how much room each kind needs. Shown before anything is made."""
+    small = next((s for s in [(load().get("last_backup") or {}).get("size")] if s), 30 << 20)
+    blank = kit_rescue.about_size(CARE / "recovery")
+    return {"backup": small, "installer": blank, "full": small + blank + sum(p.stat().st_size for p, _ in content()), "clone": int(kit_drive.used(run) * 1.03) + (2 << 30), "flash": 15 * 10 ** 9, "offline": kit_rescue.offline(CARE / "recovery"), "at": time.time()}
+
+
+def measure(where):
+    """How much is free at that place. Says nothing itself: the page shows it."""
+    save(sizes=sizes(), room=None, ready=kit_rescue.ready(CARE / "recovery"))
+    try:
+        with (named(CARE) if where == "kit" else opened(where)) as top:
+            save(room={"where": where, "free": free_at(top), "at": time.time()})
+    except Stop as why:
+        save(room={"where": where, "free": None, "why": str(why), "at": time.time()})
+
+
+def full(where, password):
+    """Everything: for a new drive, or a second kit. Files that are already there and unchanged are not copied again."""
+    good_password(password)
+    with job("full") as told:
+        try:
+            with opened(where) as top:
+                todo, folder = list(content()), on_drive(top)
+                there = folder / KEPT
+                sums = {}
+                for name in ("SHA256SUMS", SO_FAR):             # The second: a backup that was cut off
+                    try:
+                        sums.update(reversed(line.split("  ", 1)) for line in (there / name).read_text().splitlines())
+                    except (OSError, ValueError):
+                        pass
+                kept = lambda inside, about: str(inside) in sums and (new := there / inside).is_file() and new.stat().st_size == about.st_size and abs(new.stat().st_mtime - about.st_mtime) <= 2
+                need = sum(p.stat().st_size for p, inside in todo if not kept(inside, p.stat()))
+                if (there / EARLIER).is_dir() and not (there / SO_FAR).exists():      # What the backup before the last one had. Now the last one takes its place
+                    shutil.rmtree(there / EARLIER)
+                enough(top, need + sizes()["backup"] + kit_rescue.about_size(CARE / "recovery"))
+                kind = run("stat", "-f", "-c", "%T", top).stdout.strip()
+                if kind in ("msdos", "vfat") and any(p.stat().st_size >= 4 << 30 for p, _ in todo):
+                    raise Stop("This drive is formatted as FAT32, which cannot hold files over 4 GB. Format it as exFAT on a computer, or choose another place.")
+                fill(folder)
+                guide("full", folder / "NEW-DRIVE.html")
+                place = folder_on(top, RESCUE, YOURS)
+                try:
+                    name, small = write_backup(place, password)
+                finally:
+                    os.close(place)
+                done, now, again, old = 0, {}, [], [(p, inside) for p, inside in todo if kept(inside, p.stat())]
+                whole, read = sum(p.stat().st_size for p, _ in old), 0
+                meter = kit_drive.Meter(whole)
+                for path, inside in old:                        # Read what is already there. A drive can damage a file without changing its size or date
+                    step("Checking what is already there", meter.part(read), meter.say(read))
+                    try:
+                        fine = kit_rescue.digest(there / inside) == sums[str(inside)]
+                    except OSError as error:
+                        log(f"full: {inside}: {error}")
+                        fine = False
+                    read += path.stat().st_size
+                    if fine:
+                        now[str(inside)] = sums[str(inside)]
+                    else:
+                        log(f"full: the copy of {inside} is damaged and is made again")
+                        again.append(inside)
+                        need += path.stat().st_size
+                there.mkdir(exist_ok=True)
+                write_sums(there / SO_FAR, now)
+                meter = kit_drive.Meter(need)
+                for path, inside in todo:
+                    about, new = path.stat(), there / inside
+                    if str(inside) in now:
+                        continue
+                    new.parent.mkdir(parents=True, exist_ok=True)
+                    if inside not in again:
+                        put_by(there, inside, sums)
+                    now[str(inside)] = kit_rescue.stream(path, new, lambda n: step("Copying maps, videos and the library", meter.part(done + n), meter.say(done + n)))
+                    done += about.st_size
+                    write_sums(there / SO_FAR, now)
+                for old in there.rglob("*"):                    # Removed from the kit since the last time
+                    inside = old.relative_to(there)
+                    if old.is_file() and inside.parts[0] != EARLIER and str(inside) not in now and old.name not in ("SHA256SUMS", SO_FAR, VIDEOS, VIDEOS + ".sha256"):
+                        if not put_by(there, inside, sums):
+                            old.unlink()
+                library = ROOT / "var/lib/kit-video/library.sqlite3"
+                if library.exists():
+                    copy_database(library, WORK / "tmp-videos.sqlite3")
+                    for name_of in (VIDEOS, VIDEOS + ".sha256"):
+                        put_by(there, Path(name_of), {name_of: ""})
+                    (there / (VIDEOS + ".sha256")).unlink(missing_ok=True)
+                    (there / (VIDEOS + ".sha256")).write_text(kit_rescue.stream(WORK / "tmp-videos.sqlite3", there / VIDEOS, lambda n: None) + f"  {VIDEOS}\n")
+                    (WORK / "tmp-videos.sqlite3").unlink()
+                if (there / "SHA256SUMS").is_file() and (there / EARLIER).is_dir():
+                    shutil.copyfile(there / "SHA256SUMS", there / EARLIER / "SHA256SUMS")
+                write_sums(there / "SHA256SUMS", now)           # From here on, the new backup counts. Until here, the last one did
+                (there / SO_FAR).unlink(missing_ok=True)
+                size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+        except OSError as error:
+            log(f"full: {error}")
+            raise Stop("The kit could not write there. The space may be full, or the connection was lost. Start again: what is already there is not copied twice.") from None
+        told["worry"] = bool(again)
+        told["said"] = f"The full backup is saved, in the folder {RESCUE}." + (f" {len(again)} older {'copy was' if len(again) == 1 else 'copies were'} damaged there and made again, so that drive may be failing. Use another one too." if again else "") + (" You can unplug the drive now." if where.startswith("/dev/") else "")
+        save(last_backup={"at": time.time(), "name": name, "size": small, "where": spot(where)}, last_full={"at": time.time(), "size": size, "where": spot(where)}, sizes=sizes())
+
+
+def put_by(there, inside, sums):
+    """Before a file of the last complete backup is replaced or removed, its version goes aside. So a backup that is cut off never costs the last good one."""
+    old, away = there / inside, there / EARLIER / inside
+    if str(inside) not in sums or not old.is_file() or away.exists():
+        return False
+    away.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(old, away)
+    return True
+
+
+def cut_off(there):
+    """Was this backup being made again when it stopped? Its list of checksums is then still the one from before."""
+    try:
+        return (there / SO_FAR).exists() and (there / EARLIER).is_dir() and (not (there / EARLIER / "SHA256SUMS").exists() or (there / EARLIER / "SHA256SUMS").read_bytes() == (there / "SHA256SUMS").read_bytes())
+    except OSError:
+        return False
+
+
+def write_sums(file, sums):
+    draft = file.with_name(".part-" + file.name)
+    with open(draft, "w") as out:
+        out.write("".join(f"{s}  {n}\n" for n, s in sums.items()))
+        out.flush()
+        os.fsync(out.fileno())
+    draft.replace(file)
+
+
+def copy_database(old, new):
+    new.unlink(missing_ok=True)
+    source, target = sqlite3.connect(f"file:{old}?mode=ro", uri=True, timeout=20), sqlite3.connect(new)
+    try:
+        source.backup(target)
+    finally:
+        source.close()
+        target.close()
+
+
+def bring_back(folder):
+    """Copies the maps, videos, archives and files of a full backup onto this kit, and checks each one."""
+    there = Path(folder).resolve(strict=True)
+    there = there if (there / "SHA256SUMS").is_file() else there / KEPT
+    try:
+        sums = [line.split("  ", 1) for line in (there / "SHA256SUMS").read_text().splitlines()]
+    except OSError:
+        raise Stop("There are no maps, videos or archives in that folder.") from None
+    tops = [t for t, _ in CONTENT]
+    if any(".." in Path(n).parts or not n.startswith(tuple(t + "/" for t in tops)) and not re.match(r"home/[\w.-]+/sdr-interface/recordings/", n) for _, n in sums):
+        raise Stop("That folder is not a full backup of a kit.")
+    late = cut_off(there)                                       # Then the last complete versions of changed files are aside
+    held = {n: next((p for p in ([there / EARLIER / n] if late else []) + [there / n] if p.is_file()), None) for _, n in sums}
+    need = sum(p.stat().st_size for n, p in held.items() if p and (not (ROOT / n).exists() or (ROOT / n).stat().st_size != p.stat().st_size))
+    enough(ROOT, need + (1 << 30))
+    before = watch()
+    services, bad, done = running(("kiwix", "kit-map-admin", "kit-video")), [], 0
+    halt(services)
+    try:
+        for right, name in sums:
+            old, new = there / name, ROOT / name
+            if new.is_file() and kit_rescue.digest(new) == right:
+                continue
+            old = held[name] or old
+            made = [d for d in reversed(new.parents) if not d.exists()]
+            new.parent.mkdir(parents=True, exist_ok=True)
+            print(f"{done * 100 // max(need, 1):3}%  {name}", flush=True)
+            part = new.with_name(".kit-restore.part")           # A damaged copy never replaces a good file
+            try:
+                same = kit_rescue.stream(old, part, lambda n: None) == right
+            except OSError as error:
+                for left in (part, part.with_name(".part-" + part.name)):
+                    left.unlink(missing_ok=True)
+                if error.errno != 5:                            # 5: the backup's drive cannot read this file. Others may be fine
+                    raise Stop(f"Copying stopped at {name}: {error.strerror}. What was copied before it is complete. Run this again to go on.") from None
+                same = False
+            if not same:
+                part.unlink(missing_ok=True)
+                bad.append(name)
+                continue
+            part.replace(new)
+            done += new.stat().st_size
+            owner = next((p for p in new.parents if p not in made)).stat()      # Like the folder it goes into
+            for item in (*made, new):
+                os.chown(item, owner.st_uid, owner.st_gid)
+            new.chmod(0o644)
+        videos = ROOT / "var/lib/kit-video"
+        lists = [p for p in ([there / EARLIER] if late else []) + [there] if (p / VIDEOS).is_file()]
+        if lists and videos.is_dir() and not any(catalog(p, videos) for p in lists):
+            bad.append("the list of videos (the kit keeps the one it has)")
+    finally:
+        start(services)
+    wrong = well(before)
+    trouble = (["These files are damaged in the backup and were left out: " + ", ".join(bad) + "."] if bad else []) + ([f"After copying, {', '.join(wrong)}. Restart the kit."] if wrong else [])
+    if trouble:
+        raise Stop(" ".join(trouble))
+    print(f"Copied and checked: {len(sums)} files.")
+
+
+def sound(database):
+    """Can this database be opened, and is all of it right?"""
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{database}?mode=ro&immutable=1", uri=True)) as db:
+            return db.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] > 0
+    except sqlite3.Error:
+        return False
+
+
+def catalog(there, videos):
+    """The list of videos: copied beside the one in use, checked, and only then put in its place. The old list is kept."""
+    live, part, before = videos / "library.sqlite3", videos / ".library-restore.part", videos / "library-before-restore.sqlite3"
+    try:
+        right = (there / (VIDEOS + ".sha256")).read_text().split()[0]
+    except (OSError, IndexError):
+        right = None                                            # From an older kit, which wrote no checksum
+    try:
+        same = kit_rescue.stream(there / VIDEOS, part, lambda n: None)
+    except OSError as error:
+        log(f"content: {error}")
+        same = None
+    if same is None or right not in (None, same) or not sound(part):
+        part.unlink(missing_ok=True)
+        return False
+    about = videos.stat()
+    os.chown(part, about.st_uid, about.st_gid)
+    part.chmod(stat.S_IMODE(live.stat().st_mode) if live.exists() else 0o600)
+    if live.exists():
+        try:                                                    # Take in its journal. Beside another list, a journal would damage that one
+            with contextlib.closing(sqlite3.connect(live)) as db:
+                db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                db.execute("PRAGMA journal_mode=DELETE")
+        except sqlite3.Error as error:
+            log(f"content: the old list of videos is damaged: {error}")
+        left = [f for f in (videos / "library.sqlite3-wal", videos / "library.sqlite3-shm", videos / "library.sqlite3-journal") if f.exists()]
+        before.unlink(missing_ok=True)
+        if left:
+            os.rename(live, before)
+            for file in left:
+                file.unlink()
+        else:
+            os.link(live, before)                               # So the list never goes missing, not even for a moment
+    os.rename(part, live)
+    settled(videos)
+    return True
+
+
+def has_installer():
+    file = FILES / KIT_ZIP
+    return {"name": file.name, "size": file.stat().st_size, "at": file.stat().st_mtime} if file.exists() else None
+
+
+# Updates ------------------------------------------------------------------------
+def ready(size=2 << 30):
+    if time.time() < SANE:
+        raise Stop("The kit’s clock is wrong. Wait for GPS or network time first.")
+    room(CARE, size)
+    power = run("vcgencmd", "get_throttled").stdout.strip().partition("=")[2] if shutil.which("vcgencmd", path=PATHS["PATH"]) else ""
+    if power and int(power, 16) & 1:
+        raise Stop("The kit’s power supply is too weak right now. An update could be cut off, so plug in a better one first.")
+
+
+def planned():
+    """What an update would do: {name: (now, new, security)}, and how many must wait."""
+    said = run(*APT, "-s", "--with-new-pkgs", "upgrade", check="The kit’s package list is damaged. Run: sudo dpkg --configure -a").stdout
+    found = {m[1]: (m[2] or "", m[3], "Debian-Security" in m[4]) for m in re.finditer(r"^Inst (\S+) (?:\[([^\]]+)\] )?\((\S+) ([^)]*)\)", said, re.M)}
+    waits = re.search(r"(\d+) not upgraded", said)
+    return found, int(waits[1]) if waits else 0
+
+
+def check():
+    if time.time() < SANE:
+        raise Stop("The kit’s clock is wrong. Wait for GPS or network time first.")
+    step("Asking Debian and Raspberry Pi for updates")
+    run(*APT, "-o", "APT::Update::Error-Mode=any", "-o", "Acquire::Retries=1", "-o", "Acquire::http::Timeout=20", "update",
+        check="The kit could not reach the update servers. Check its internet connection, or update from a file.")
+    found, waits = planned()
+    links = run(*APT, "--print-uris", "-qq", "--with-new-pkgs", "upgrade").stdout
+    size = sum(int(m) for m in re.findall(r"^'\S+' \S+ (\d+)", links, re.M))
+    save(updates={"at": time.time(), "count": len(found), "security": sum(f[2] for f in found.values()), "waits": waits, "size": size})
+    return found, size
+
+
+def watch():
+    """Which services run and which pages open, to compare before and after."""
+    units = {u for u in UNITS if run("systemctl", "is-active", "-q", u).returncode == 0}
+    pages = {}
+    for page in PAGES:
+        try:
+            with urlopen(SITE + page, timeout=8) as answer:
+                pages[page] = answer.status
+        except HTTPError as error:
+            pages[page] = error.code
+        except OSError:
+            pages[page] = 0
+    return units, pages
+
+
+def closed(before, seconds):
+    """Pages that opened before and do not now."""
+    end = time.monotonic() + float(os.environ.get("KIT_CARE_PAUSE", seconds))
+    while True:
+        pages = watch()[1]
+        shut = [p for p, code in before.items() if 0 < code < 500 and not 0 < pages[p] < 500]
+        if not shut or time.monotonic() > end:
+            return shut
+        time.sleep(2)
+
+
+def well(before, seconds=60):
+    """Starts what stopped, and names what still does not work."""
+    step("Checking that everything works")
+    end = time.monotonic() + float(os.environ.get("KIT_CARE_PAUSE", seconds))
+    tried = False
+    while True:
+        units, pages = watch()
+        down = [u for u in sorted(before[0]) if u not in units]
+        shut = [p for p, code in before[1].items() if 0 < code < 500 and not 0 < pages[p] < 500]
+        if not down and not shut:
+            return []
+        if down and not tried:
+            tried = True
+            for unit in down:
+                run("systemctl", "restart", unit)
+        if time.monotonic() > end:
+            return [f"{u} is not running" for u in down] + [f"the page {p} does not open" for p in shut]
+        time.sleep(2)
+
+
+def install(words, text, share=(0, 100), whole=0):
+    """Runs apt and follows its progress. Turning the kit off waits until it is done."""
+    out, into = os.pipe()
+    guard = None
+    if os.geteuid() == 0:                                      # Beside apt, not around it: systemd-inhibit closes the pipe that apt reports to, and apt then fails
+        try:
+            guard = subprocess.Popen(["systemd-inhibit", "--what=shutdown:sleep", "--mode=block", "--who=Survival Kit", "--why=Installing updates", "cat"],
+                                     env=PATHS, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as error:
+            log(f"systemd-inhibit: {error}")
+    start = LOG.stat().st_size if LOG.exists() else 0
+
+    def follow():
+        with open(out, errors="replace") as lines:
+            last, at, meter = -1, 0, kit_drive.Meter(whole)
+            for line in lines:
+                part = line.split(":")
+                try:
+                    done = float(part[2])
+                    percent = int(share[0] + done * (share[1] - share[0]) / 100)
+                except (IndexError, ValueError):
+                    continue
+                if part[0] in ("dlstatus", "pmstatus") and (percent != last or whole and time.monotonic() - at > 1):
+                    last, at = percent, time.monotonic()
+                    step(text, percent, meter.say(int(whole * done / 100)) if whole else "")
+    Thread(target=follow, daemon=True).start()                 # A service that apt starts may keep the pipe open, so nothing waits for its end
+    with open(os.open(LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a") as heard:
+        try:
+            done = subprocess.run([*APT, "-o", f"APT::Status-Fd={into}", "-o", "Acquire::Retries=5", *map(str, words)], env=PATHS, pass_fds=(into,), stdin=subprocess.DEVNULL, stdout=heard, stderr=heard)
+        finally:
+            os.close(into)
+            if guard:
+                guard.stdin.close()                            # Ends it, also if this program dies
+                guard.wait()
+    with open(LOG, errors="replace") as heard:
+        heard.seek(start if LOG.stat().st_size >= start else 0)
+        return done.returncode, heard.read()
+
+
+def tidy():
+    """Finishes packages that were only half installed."""
+    run("dpkg", "--force-confdef", "--force-confold", "--configure", "-a")
+    return run(*APT, *OFFLINE, "-f", "install").returncode == 0
+
+
+def before_update():
+    step("Saving a copy of the settings first")
+    place = scratch()
+    plain = collect(place)
+    plain.replace(BEFORE / plain.name)
+    for old in sorted(BEFORE.glob("survival-kit-*.tar.zst"), reverse=True)[2:]:
+        old.unlink()
+    return watch()
+
+
+def after_update(told, before, count, failed=""):
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    wrong = well(before)
+    save(restart={"boot": boot, "units": sorted(before[0]), "pages": before[1]}, last_update={"at": time.time(), "count": count, "ok": not (wrong or failed), "wrong": wrong})
+    if failed:
+        raise Stop(failed + (" Also, " + ", ".join(wrong) + "." if wrong else " The kit still works as before."))
+    told["worry"] = bool(wrong)
+    told["said"] = f"{count} update{'s' if count != 1 else ''} installed. " + (f"But {', '.join(wrong)}. Restart the kit. If that does not help, open the admin guide." if wrong else "Everything works. Restart the kit to finish.")
+
+
+def update():
+    with job("update") as told:
+        ready()
+        found, size = check()
+        if not found:
+            told["said"] = "The kit is up to date."
+            return
+        room(CARE, size * 4 + (1 << 30))
+        before = before_update()
+        code, _ = install(["-d", "--with-new-pkgs", "upgrade"], "Downloading updates", (0, 100), size)
+        if code:
+            raise Stop("The download did not finish. Nothing was installed. Try again: it continues where it stopped.")
+        code, _ = install(["--no-download", "--with-new-pkgs", "upgrade"], "Installing. Do not unplug the kit", (0, 100))
+        left = len(planned()[0]) if tidy() else len(found)
+        run("apt-get", "clean")
+        save(updates={**load()["updates"], "count": left, "security": 0 if not left else load()["updates"]["security"]})
+        after_update(told, before, len(found) - left, "Some updates could not be installed." if code and left else "")
+
+
+def bundle(where):
+    with job("bundle") as told:
+        ready()
+        found, size = check()
+        if not found:
+            told["said"] = "The kit is up to date, so there is nothing to save."
+            return
+        room(CARE, size * 2 + (1 << 30))
+        room(where, size + (100 << 20), "That folder")
+        place = scratch()
+        (place / "archives/partial").mkdir(parents=True)
+        code, _ = install(["-o", f"Dir::Cache::archives={place / 'archives'}", "-d", "--with-new-pkgs", "upgrade"], "Downloading updates")
+        if code:
+            raise Stop("The download did not finish.")
+        name = Path(where) / f"kit-updates-{time.strftime('%Y%m%d')}.tar"
+        step("Writing the file")
+        with tarfile.open(name, "w") as out:
+            for file in sorted(LISTS.glob("*InRelease")) + sorted(LISTS.glob("*_Packages")):
+                if "armhf" not in file.name:
+                    out.add(file, "lists/" + file.name)
+            for file in sorted((place / "archives").glob("*.deb")):
+                out.add(file, "packages/" + file.name)
+        with open(name, "rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        name.with_name(name.name + ".sha256").write_text(f"{digest}  {name.name}\n")
+        told["said"] = f"Saved {name} with {len(found)} updates."
+
+
+# Updates from a file ------------------------------------------------------------
+def unpack(file, name, target):
+    """Opens any of the usual archives. Refuses links and paths that lead outside."""
+    low, size, count = name.lower(), 0, 0
+    if low.endswith(".deb"):
+        shutil.copy(file, target / re.sub(r"[^\w.+~-]", "_", name))
+        return
+    try:
+        if low.endswith(".zip"):
+            with zipfile.ZipFile(file) as archive:
+                items = archive.infolist()
+                if len(items) > MOST or sum(i.file_size for i in items) > LARGEST:
+                    raise Stop("That file is too large to be an update.")
+                room(target, sum(i.file_size for i in items) + (1 << 30))
+                for item in items:
+                    if stat.S_ISLNK(item.external_attr >> 16):
+                        raise Stop("That file contains links, which updates do not need. It was not used.")
+                    archive.extract(item, target)
+            return
+        reader = subprocess.Popen(["zstd", "-dcq", str(file)], env=PATHS, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) if low.endswith(".zst") else None
+        try:
+            with (tarfile.open(fileobj=reader.stdout, mode="r|") if reader else tarfile.open(file, "r|*")) as archive:
+                for item in archive:
+                    size, count = size + item.size, count + 1
+                    if size > LARGEST or count > MOST:
+                        raise Stop("That file is too large to be an update.")
+                    if count % 200 == 1:
+                        room(target, (1 << 30) + item.size)
+                    archive.extract(item, target, filter="data")
+        finally:
+            if reader:
+                reader.stdout.close()
+                reader.wait()
+        if not count:
+            raise Stop("That file is empty.")
+    except tarfile.FilterError:
+        raise Stop("That file tries to write outside its own folder. It was not used.") from None
+    except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError, RuntimeError, NotImplementedError, ValueError, __import__("zlib").error, __import__("lzma").LZMAError) as error:
+        log(f"unpack: {type(error).__name__}: {error}")
+        raise Stop("That file is damaged, or is not what its name says.") from None
+
+
+def genuine(top):
+    """SHA-256 of every package that Debian or Raspberry Pi signed for: from the kit's own lists, and from signed lists in the file."""
+    good, signed = [p for p in LISTS.glob("*_Packages")], ""
+    rings = [word for ring in ("debian-archive-keyring.pgp", "raspberrypi-archive-keyring.pgp") if (KEYS / ring).exists() for word in ("--keyring", str(KEYS / ring))]
+    for file in top.rglob("*InRelease"):
+        if rings and file.is_file():
+            done = run("gpgv", *rings, "--output", "-", file)
+            if done.returncode == 0:
+                signed += done.stdout
+    for file in top.rglob("*_Packages") if signed else ():
+        with open(file, "rb") as stream:
+            if f" {hashlib.file_digest(stream, 'sha256').hexdigest()} " in signed:
+                good.append(file)
+    found = set()
+    for file in good:
+        with open(file, errors="replace") as lines:
+            found.update(line[8:72] for line in lines if line.startswith("SHA256: "))
+    return found
+
+
+def sums(folder, top):
+    """Checks a SHA256SUMS list in this folder or above. Returns how many files matched, or None without a list."""
+    while True:
+        file = folder / "SHA256SUMS"
+        if file.is_file():
+            break
+        if folder == top:
+            return None
+        folder = folder.parent
+    count = 0
+    for line in file.read_text(errors="replace").splitlines():
+        found = re.fullmatch(r"\\?([0-9a-fA-F]{64}) [ *](.+)", line.strip())
+        if not found:
+            continue
+        path = (folder / found[2]).resolve()
+        if not path.is_relative_to(folder.resolve()) or not path.is_file():
+            raise Stop(f"The update is incomplete: {found[2][:80]} is missing.")
+        with open(path, "rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != found[1].lower():
+                raise Stop(f"The update is damaged or was changed: {found[2][:80]} does not match its checksum.")
+        count += 1
+    return count
+
+
+def newer(new, old):
+    return not old or run("dpkg", "--compare-versions", new, "gt", old).returncode == 0
+
+
+def contents(top):
+    """What an unpacked file would change."""
+    items, skipped, others, known = [], 0, 0, None
+    host = run("dpkg", "--print-architecture").stdout.strip()
+    for file in sorted(top.rglob("*.deb")):
+        if not file.is_file():
+            continue
+        about = run("dpkg-deb", "-f", file, "Package", "Version", "Architecture")
+        field = dict(line.split(": ", 1) for line in about.stdout.splitlines() if ": " in line)
+        if about.returncode or len(field) != 3:
+            raise Stop(f"{file.name[:80]} is damaged.")
+        if any(part in ("pkgs", "wheels") for part in file.relative_to(top).parts[:-1]) and kit_folders(top):
+            continue                                            # Belongs to a kit update, which installs it itself
+        if field["Architecture"] not in (host, "all"):
+            others += 1
+            continue
+        have = run("dpkg-query", "-W", "-f", "${Version}\t${db:Status-Status}", field["Package"]).stdout.split("\t")
+        have = have[0] if have[-1] == "installed" else ""
+        if not newer(field["Version"], have):
+            skipped += 1
+            continue
+        known = genuine(top) if known is None else known
+        with open(file, "rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        items.append({"kind": "package", "name": field["Package"], "version": field["Version"], "have": have, "known": digest in known, "path": str(file.relative_to(top)), "sha256": digest})
+    best = {}
+    for item in items:                                          # The newest of each
+        if item["name"] not in best or newer(item["version"], best[item["name"]]["version"]):
+            best[item["name"]] = item
+    items = list(best.values())
+    for folder in kit_folders(top):
+        about = {}
+        try:
+            about = json.loads((folder / "kit-update.json").read_text())
+        except (OSError, ValueError):
+            pass
+        have = ""
+        try:
+            have = json.loads((ROOT / "opt/kit-mesh/kit-update.json").read_text()).get("version", "")
+        except (OSError, ValueError, AttributeError):
+            pass
+        about = about if isinstance(about, dict) else {}
+        items.append({"kind": "kit", "name": str(about.get("name") or "Kit features")[:60], "version": str(about.get("version") or "unknown")[:30], "have": str(have)[:30], "known": False,
+                      "path": str(folder.relative_to(top)), "sums": sums(folder, top)})
+    if not items:
+        raise Stop("Everything in that file is already installed, or older than what the kit has." if skipped else "That file is for another kind of computer." if others
+                   else "That file has no update for the kit. It should contain .deb packages, or a kit update folder with install.sh.")
+    return items, skipped, others
+
+
+def kit_folders(top):
+    return [p.parent for p in sorted(top.rglob("install.sh")) if (p.parent / "kit-mesh.py").is_file() or (p.parent / "kit-update.json").is_file()]
+
+
+def look(where, name, expected=""):
+    """Copies the file to a place only root can change, checks it, and says what is in it. Installs nothing."""
+    with job("look") as told:
+        shutil.rmtree(WORK / "update", ignore_errors=True)
+        save(file=None)
+        if not isinstance(name, str) or "/" in name or not name.lower().endswith(ACCEPTED):
+            raise Stop("The kit accepts " + ", ".join(ACCEPTED) + ".")
+        place = WORK / "update"
+        (place / "in").mkdir(parents=True, mode=0o700)
+        step("Reading the file")
+
+        def take(folder):
+            try:
+                source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+            except OSError:
+                raise Stop("That file is not there any more.") from None
+            with open(source, "rb") as stream, open(place / "file", "wb") as out:
+                if not stat.S_ISREG(os.fstat(source).st_mode):
+                    raise Stop("That is not a file.")
+                room(CARE, os.fstat(source).st_size * 2 + (1 << 30))
+                shutil.copyfileobj(stream, out, 1 << 20)
+            for beside in (name + ".sha256", name + ".sha256sum"):
+                try:
+                    with open(os.open(beside, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)) as stream:
+                        return stream.read(4000)
+                except (OSError, UnicodeDecodeError):
+                    pass
+            return ""
+        if where.startswith("/dev/"):
+            with drive(where) as top:
+                beside = ""
+                for folder in (top, top / FOLDER):
+                    if (folder / name).is_file() and not folder.is_symlink():
+                        handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+                        try:
+                            beside = take(handle)
+                        finally:
+                            os.close(handle)
+                        break
+                else:
+                    raise Stop("That file is not there any more.")
+        else:
+            handle = os.open(UPLOADS if where == "upload" else where, os.O_RDONLY | os.O_DIRECTORY | (os.O_NOFOLLOW if where == "upload" else 0))
+            try:
+                beside = take(handle)
+            finally:
+                os.close(handle)
+        with open(place / "file", "rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        wanted = re.search(r"\b[0-9a-fA-F]{64}\b", expected or beside)
+        if expected and not wanted:
+            raise Stop("A SHA-256 checksum has 64 letters and numbers.")
+        if wanted and wanted[0].lower() != digest:
+            raise Stop("The checksum does not match. The file is damaged or was changed, so it was not used.")
+        step("Looking at what is inside")
+        unpack(place / "file", name, place / "in")
+        (place / "file").unlink()
+        items, skipped, others = contents(place / "in")
+        save(file={"id": digest[:16], "name": name[:120], "sha256": digest, "matched": bool(wanted), "skipped": skipped, "others": others, "ask": not all(i["known"] for i in items),
+                   "count": len(items), "unknown": sum(i["kind"] == "package" and not i["known"] for i in items), "items": [{k: v for k, v in i.items() if k != "path"} for i in items[:400]]})
+        (place / "items.json").write_text(json.dumps(items))
+        told["said"] = "The file is ready to install."
+
+
+def admin(password):
+    """An unsigned file gets full control of the kit, so the admin's password is asked again, and checked here rather than by the website."""
+    wrong = [t for t in load().get("wrong", []) if t > time.time() - 3600]
+    if len(wrong) >= 5:
+        raise Stop("Too many wrong passwords. Try again in an hour, or install the file in a terminal.")
+    try:
+        names = [line.split(":")[0] for line in PASSWORDS.read_text().splitlines() if ":" in line]
+    except OSError:
+        names = []
+    for name in names:
+        if isinstance(password, str) and 0 < len(password) <= 256 and "\n" not in password and run("htpasswd", "-vi", PASSWORDS, name, input=password + "\n").returncode == 0:
+            save(wrong=[])
+            return
+    save(wrong=[*wrong, time.time()])
+    time.sleep(1)
+    raise Stop("The password is not right. This needs the main account’s password. Nothing was installed.")
+
+
+def apply(number, password=None, trusted=False):
+    with job("file") as told:
+        about, place = load().get("file") or {}, WORK / "update"
+        if not about or about["id"] != number or not (place / "items.json").exists():
+            raise Stop("Choose the file again.")
+        items = json.loads((place / "items.json").read_text())
+        if about["ask"] and not trusted:
+            admin(password)
+        ready()
+        before = before_update()
+        packages = [i for i in items if i["kind"] == "package"]
+        failed = ""
+        if packages:
+            files = [place / "in" / i["path"] for i in packages]
+            plan = run(*APT, *OFFLINE, "-s", "--no-remove", "--no-install-recommends", "install", *files)
+            if plan.returncode:
+                log(plan.stdout[-2000:] + plan.stderr[-2000:])
+                lacks = sorted(set(re.findall(r"Depends: (\S+)", plan.stdout + plan.stderr)))
+                raise Stop("Those packages do not fit this kit" + (f": they also need {', '.join(lacks[:6])}" if lacks else "") + ". Nothing was installed.")
+            code, said = install([*OFFLINE, "--no-remove", "--no-install-recommends", "install", *files], "Installing. Do not unplug the kit")
+            if code:
+                tidy()
+                failed = "Some packages could not be installed." if "Unpacking " in said else "Those packages need others that are not in the file. Nothing was installed."
+        for item in [i for i in items if i["kind"] == "kit"] if not failed else ():
+            step(f"Installing {item['name']} {item['version']}. Do not unplug the kit")
+            person = ""
+            try:
+                person = pwd.getpwuid(int((ROOT / "opt/kit-mesh/desktop-user").read_text())).pw_name
+            except (OSError, ValueError, KeyError):
+                pass
+            with open(os.open(LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a") as heard:
+                done = subprocess.run(["bash", "install.sh"], cwd=place / "in" / item["path"], env={**PATHS, **({"SUDO_USER": person} if person else {})}, stdin=subprocess.DEVNULL, stdout=heard, stderr=heard)
+            if done.returncode:
+                failed = f"{item['name']} could not be installed."
+        after_update(told, before, len(items), failed)
+        if not packages:                                        # Kit features need no restart of the whole kit
+            save(restart=None)
+            told["said"] = told["said"].replace(" Restart the kit to finish.", "")
+        save(file=None)
+        shutil.rmtree(place, ignore_errors=True)
+        for left in UPLOADS.glob("*") if UPLOADS.is_dir() and not UPLOADS.is_symlink() else ():
+            left.unlink(missing_ok=True)
+
+
+def find(where):
+    """The update files on a drive."""
+    with job("find") as told, drive(where) as top:
+        found = []
+        for folder in (top, top / FOLDER):
+            if folder.is_dir() and not folder.is_symlink():
+                found += [{"name": f.name, "size": f.stat().st_size} for f in sorted(folder.iterdir()) if f.name.lower().endswith(ACCEPTED) and not f.name.startswith(".") and f.is_file() and not f.is_symlink()]
+        save(found={"drive": where, "files": found[:60]})
+        told["said"] = f"{len(found)} file{'s' if len(found) != 1 else ''} found." if found else "No update files there. Put them on the drive itself, or in its folder " + FOLDER + "."
+
+
+# Power --------------------------------------------------------------------------
+def power(what):
+    save(job={"what": what, "state": "working", "step": "Restarting" if what == "restart" else "Shutting down", "percent": None, "began": time.time(), "said": ""})
+    log(what)
+    time.sleep(float(os.environ.get("KIT_CARE_PAUSE", "3")))    # So the page can still say it
+    run("systemctl", "reboot" if what == "restart" else "poweroff", check="The kit could not do that.")
+
+
+def started():
+    """At every start: finish what a power cut stopped, and check the kit after an update."""
+    tell("The kit started")
+    state = load()
+    left = state.get("job") or {}
+    for old in WORK.iterdir():
+        shutil.rmtree(old, ignore_errors=True)
+    save(file=None, found=None, backups=listed(), installer=has_installer(), room=None, sizes=sizes(), ready=kit_rescue.ready(CARE / "recovery"))
+    for old in FILES.glob("*.part"):
+        old.unlink()
+    for stage in (ROOT / "var/backups").glob("kit-before-restore-*/new") if not PLAN.exists() and not unfinished() else ():      # Cut off before anything was replaced. While an admin still has to look at a restore, all of it stays
+        shutil.rmtree(stage, ignore_errors=True)
+    instructions()
+    if left.get("state") == "working":
+        if left["what"] in ("update", "file"):
+            fine = tidy()
+            save(job={**left, "state": "failed", "percent": None, "ended": time.time(), "said": "The kit was turned off during an update. " + ("It finished what was started. Update again to get the rest." if fine else "Some packages are only half installed. Update again, or open the admin guide.")})
+        elif left["what"] in ("restart", "shutdown"):
+            save(job=None)
+        else:
+            save(job={**left, "state": "failed", "percent": None, "ended": time.time(), "said": "The kit was turned off before this was done. Try again."})
+    waiting = state.get("restart")
+    if waiting and waiting.get("boot") != Path("/proc/sys/kernel/random/boot_id").read_text().strip():
+        with job("after") as told:
+            wrong = well((set(waiting["units"]), waiting["pages"]), 240)
+            save(restart=None, last_update={**(state.get("last_update") or {}), "ok": not wrong, "wrong": wrong})
+            told["worry"] = bool(wrong)
+            told["said"] = "The kit restarted after the update, but " + ", ".join(wrong) + "." if wrong else "The kit restarted after the update, and everything works."
+
+
+# --------------------------------------------------------------------------------
+def asked():
+    try:
+        with open(os.open(REQUEST, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
+            wanted = json.loads(stream.read(8000))
+        REQUEST.unlink()
+        action = wanted["action"]
+    except (OSError, ValueError, KeyError, TypeError):
+        sys.exit("That choice is not valid.")
+    text = lambda key: str(wanted.get(key) or "")[:300]
+    if action in ("check",):
+        with job("check") as told:
+            found, _ = check()
+            told["said"] = f"{len(found)} updates are waiting." if found else "The kit is up to date."
+    elif action == "update":
+        update()
+    elif action == "backup":
+        if not re.fullmatch(r"kit|share|/dev/[\w-]+", text("where")):
+            sys.exit("That choice is not valid.")
+        backup(text("where"), wanted.get("password"))
+    elif action == "installer":
+        if not re.fullmatch(r"kit|share|/dev/[\w-]+", text("where")):
+            sys.exit("That choice is not valid.")
+        installer(text("where"))
+    elif action == "full" and re.fullmatch(r"share|/dev/[\w-]+", text("where")):
+        full(text("where"), wanted.get("password"))
+    elif action == "measure" and re.fullmatch(r"kit|share|/dev/[\w-]+", text("where")):
+        measure(text("where"))
+    elif action == "flash":
+        flash(text("where"), text("id"), wanted.get("password"), text("settings"))
+    elif action == "clone":
+        clone(text("where"), text("id"))
+    elif action == "share":
+        set_share(text("address"), text("user"), text("password"))
+    elif action == "unshare":
+        SHARE.unlink(missing_ok=True)
+        save(share=None, room=None)
+    elif action == "find" and re.fullmatch(r"/dev/[\w-]+", text("where")):
+        find(text("where"))
+    elif action == "look" and re.fullmatch(r"upload|/dev/[\w-]+", text("where")):
+        look(text("where"), wanted.get("name"), text("sha256"))
+    elif action == "install":
+        apply(text("id"), wanted.get("password"))
+    elif action == "drop":
+        shutil.rmtree(WORK / "update", ignore_errors=True)
+        save(file=None)
+    elif action in ("restart", "shutdown"):
+        power(action)
+    elif action == "verify":
+        verify()
+    elif action == "refresh":
+        refresh()
+    elif action == "settled":
+        dealt_with(text("id"))
+    else:
+        sys.exit("That choice is not valid.")
+
+
+def by_hand(words):
+    word, more = words[0], words[1:]
+    if word == "backup" and len(more) < 2:
+        password = getpass.getpass("Choose a password for the backup (10 or more characters): ")
+        if getpass.getpass("Again: ") != password:
+            raise Stop("The passwords are not the same.")
+        backup(str(Path(more[0]).resolve(strict=True)) if more else "kit", password)
+        print(load()["job"]["said"] if more else f"{load()['job']['said']}\nFile: {FILES / load()['last_backup']['name']}")
+        return
+    if word == "full" and len(more) == 1:
+        password = getpass.getpass("Choose a password for the settings in it (10 or more characters): ")
+        if getpass.getpass("Again: ") != password:
+            raise Stop("The passwords are not the same.")
+        full(str(Path(more[0]).resolve(strict=True)), password)
+        return print(load()["job"]["said"])
+    if word == "content" and len(more) == 1:
+        return bring_back(more[0])
+    if word == "installer" and len(more) < 2:
+        installer(str(Path(more[0]).resolve(strict=True)) if more else "kit")
+        print(load()["job"]["said"] + ("" if more else f"\nFile: {FILES / KIT_ZIP}"))
+        return
+    if word == "restore" and (len(more) == 1 or more[1:] == ["--yes"]):
+        if len(more) == 1 and input("This replaces messages, channels, access codes, sign-ins and the message board. Type yes: ").strip() != "yes":
+            raise Stop("Nothing was changed.")
+        return restore(more[0])
+    if word == "undo" and len(more) == 1:
+        if input("This replaces messages, channels, access codes, sign-ins and the message board with those from before that restore. Type yes: ").strip() != "yes":
+            raise Stop("Nothing was changed.")
+        return go_back(more[0])
+    if word == "verify" and not more:
+        verify()
+        about = load()["ready"]
+        for item in about["problems"]:
+            print(f"  {item['name']}: {item['why']}")
+        return print(load()["job"]["said"])
+    if word == "check" and not more:
+        with job("check") as told:
+            found, size = check()
+            told["said"] = f"{len(found)} updates are waiting ({size / 1e6:.0f} MB)." if found else "The kit is up to date."
+    elif word == "update" and not more:
+        update()
+    elif word == "bundle" and len(more) == 1:
+        bundle(str(Path(more[0]).resolve(strict=True)))
+    elif word == "file" and len(more) == 1:
+        file = Path(more[0]).resolve(strict=True)
+        look(str(file.parent), file.name)
+        about = load()["file"]
+        for item in about["items"]:
+            print(f"  {item['name']} {item['have'] or '(new)'} -> {item['version']}" + ("" if item["known"] else "   NOT SIGNED by Debian or Raspberry Pi"))
+        print("SHA-256:", about["sha256"], "(matches its checksum file)" if about["matched"] else "")
+        if input("Installing gives these files full control of the kit. Type yes: ").strip() != "yes":
+            raise Stop("Nothing was installed.")
+        apply(about["id"], trusted=True)
+    else:
+        sys.exit(__doc__)
+    print(load()["job"]["said"])
+
+
+def main(words):
+    if words[:1] == ["snapshot"] and len(words) == 2:           # Asked by kit-backup, which may run inside one of these jobs
+        return snapshot(Path(words[1]))
+    os.umask(0o022)
+    folders()
+    if not words:
+        instructions()
+        if "ready" not in load():
+            save(ready=kit_rescue.ready(CARE / "recovery"))
+        if "sizes" not in load():
+            save(sizes=sizes(), backups=listed(), installer=has_installer())
+        state = load()
+        for name in ("last_backup", "last_update", "updates", "job"):
+            print(f"{name}: {json.dumps(state.get(name), ensure_ascii=False)}")
+        return
+    with open(CARE / "lock", "w") as lock_file:
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            sys.exit("The kit is busy with another job.")
+        if words[0] == "recover":                               # Before the services start, see kit-care-recover.service
+            return recover(early=True)
+        if PLAN.exists():
+            try:
+                recover()
+            except Exception as error:
+                log(f"An unfinished restore could not be cleared up: {type(error).__name__}: {error}")
+                if words[0] != "start":                         # The check at the start goes on without it
+                    raise
+        {"set": asked, "start": started}.get(words[0], lambda: by_hand(words))()
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Stop as why:
+        sys.exit(str(why))
+    except FileNotFoundError as error:
+        if len(sys.argv) < 3 or sys.argv[1] == "snapshot":
+            raise
+        sys.exit(f"Not found: {error.filename}")

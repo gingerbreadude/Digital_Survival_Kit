@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 470" font-family="DejaVu Sans,Verdana,sans-serif" font-size="15" role="img" aria-label="Survival Kit - enclosure fans"><rect width="1240" height="470" fill="#fff"/>
+<g text-anchor="middle"><text x="620.0" y="28" font-size="18">Survival Kit - enclosure fans</text><text x="620.0" y="50" font-size="12">Red: positive | Black: return | Blue: control and I2C clock | Teal: I2C data | Green: serial | Violet: timing. Colors show the function, not the insulation.</text></g>
+<rect x="40" y="70" width="250" height="90" fill="#fff" stroke="#111" stroke-width="2"/><rect x="40" y="70" width="250" height="52" fill="#eee" stroke="#111"/><g text-anchor="middle"><text x="165.0" y="92" font-weight="bold">PI</text><text x="165.0" y="112" font-size="13">Raspberry Pi 5, header pin · signal</text></g>
+<path d="M40 122h250" stroke="#111"/>
+<text data-pin="fan" x="165.0" y="147" text-anchor="middle">11 · GPIO17</text>
+<rect x="40" y="240" width="250" height="128" fill="#fff" stroke="#111" stroke-width="2"/><rect x="40" y="240" width="250" height="52" fill="#eee" stroke="#111"/><g text-anchor="middle"><text x="165.0" y="262" font-weight="bold">SUPPLY</text><text x="165.0" y="282" font-size="13">Shared 5 V from the converter</text></g>
+<path d="M40 292h250" stroke="#111"/>
+<text x="165.0" y="317" text-anchor="middle">5 V</text>
+<path d="M40 330h250" stroke="#111"/>
+<text x="165.0" y="355" text-anchor="middle">Return</text>
+<rect x="510" y="70" width="250" height="242" fill="#fff" stroke="#111" stroke-width="2"/><rect x="510" y="70" width="250" height="52" fill="#eee" stroke="#111"/><g text-anchor="middle"><text x="635.0" y="92" font-weight="bold">RELAY</text><text x="635.0" y="112" font-size="13">5 V relay module</text></g>
+<path d="M510 122h250" stroke="#111"/>
+<text x="635.0" y="147" text-anchor="middle">IN1</text>
+<path d="M510 160h250" stroke="#111"/>
+<text x="635.0" y="185" text-anchor="middle">DC+</text>
+<path d="M510 198h250" stroke="#111"/>
+<text x="635.0" y="223" text-anchor="middle">COM</text>
+<path d="M510 236h250" stroke="#111"/>
+<text x="635.0" y="261" text-anchor="middle">DC−</text>
+<path d="M510 274h250" stroke="#111"/>
+<text x="635.0" y="299" text-anchor="middle">NO</text>
+<rect x="950" y="240" width="250" height="128" fill="#fff" stroke="#111" stroke-width="2"/><rect x="950" y="240" width="250" height="52" fill="#eee" stroke="#111"/><g text-anchor="middle"><text x="1075.0" y="262" font-weight="bold">FANS</text><text x="1075.0" y="282" font-size="13">4 enclosure fans, 5 V</text></g>
+<path d="M950 292h250" stroke="#111"/>
+<text x="1075.0" y="317" text-anchor="middle">+</text>
+<path d="M950 330h250" stroke="#111"/>
+<text x="1075.0" y="355" text-anchor="middle">−</text>
+<path d="M290 141.0H400.0V141.0H510" fill="none" stroke="#1565c0" stroke-width="2.5"/><text x="400.0" y="135.0" text-anchor="middle" font-size="12" fill="#1565c0" stroke="#fff" stroke-width="4" paint-order="stroke">FAN_CTL</text>
+<path d="M290 311.0H356.0V179.0H510" fill="none" stroke="#c62828" stroke-width="2.5"/><text x="433.0" y="173.0" text-anchor="middle" font-size="12" fill="#c62828" stroke="#fff" stroke-width="4" paint-order="stroke">RELAY_PWR</text>
+<path d="M290 311.0H356.0V217.0H510" fill="none" stroke="#c62828" stroke-width="2.5"/><text x="433.0" y="211.0" text-anchor="middle" font-size="12" fill="#c62828" stroke="#fff" stroke-width="4" paint-order="stroke">CONTACT_FEED</text>
+<path d="M290 349.0H382.4V255.0H510" fill="none" stroke="#222222" stroke-width="2.5"/><text x="446.2" y="249.0" text-anchor="middle" font-size="12" fill="#222222" stroke="#fff" stroke-width="4" paint-order="stroke">RELAY_RETURN</text>
+<path d="M760 293.0H912.0V311.0H950" fill="none" stroke="#c62828" stroke-width="2.5"/><text x="836.0" y="287.0" text-anchor="middle" font-size="12" fill="#c62828" stroke="#fff" stroke-width="4" paint-order="stroke">FAN_SWITCHED</text>
+<path d="M290 349.0H926.9V349.0H950" fill="none" stroke="#222222" stroke-width="2.5"/><text x="620.0" y="343.0" text-anchor="middle" font-size="12" fill="#222222" stroke="#fff" stroke-width="4" paint-order="stroke">FAN_RETURN</text>
+<text x="24" y="435" font-size="13">Set the relay&#x27;s trigger jumper to H: the fans run while the pin is high.</text>
+<text x="24" y="456" font-size="13">The Pi&#x27;s ground (header pins 6 and 39) joins the same supply return. The processor&#x27;s own cooler is separate.</text></svg>

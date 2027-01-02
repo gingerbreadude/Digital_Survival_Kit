@@ -74,7 +74,7 @@
       if (seen.has(m.id) || (m.web && window.kitSending)) continue;
       seen.add(m.id);
       const key = keyOf(m.conv);
-      if (first || (!key.startsWith("pub:") && !before.has(key)) || (m.outgoing && !m.web) || data.now - m.at > 180 || !choices.active || !wants(key)) continue;
+      if (first || (!key.startsWith("pub:") && !before.has(key)) || (m.outgoing && !m.web) || m.hush || data.now - m.at > 180 || !choices.active || !wants(key)) continue;
       chime();
       if (document.hidden || m.conv !== current) {
         // Website messages carry their author at the start: "Sam: hello"
@@ -104,7 +104,7 @@
     secure.hidden = window.isSecureContext || !push.host && !trust;
     if (!push.host) secure.querySelector("a").href = "/trust/";
     else secure.querySelector("a").href = "https://" + push.host + "/mesh/";
-    $("device-list").replaceChildren(...[...push.topics.map(t => [t.conv, t.name + (t.public ? " (public)" : ""), wants(t.conv)]), ["sound", "Play a sound", choices.sound]].map(([key, name, on]) => {
+    $("device-list").replaceChildren(...[...push.topics.filter(t => t.conv !== "weather").map(t => [t.conv, t.conv === "seen" ? "Known radios coming on the air" : t.name + (t.public ? " (public)" : ""), wants(t.conv)]), ["sound", "Play a sound", choices.sound]].map(([key, name, on]) => {
       const label = document.createElement("label"), box = document.createElement("input");
       box.type = "checkbox"; box.checked = on;
       box.onchange = () => { if (key === "sound") choices.sound = box.checked; else choices.on[key] = box.checked; save(); if (choices.sound) chime(); };

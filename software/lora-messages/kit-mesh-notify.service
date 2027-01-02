@@ -3,7 +3,7 @@ Description=Survival Kit message popups on this screen
 StartLimitIntervalSec=0
 
 [Service]
-Environment=WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland NO_AT_BRIDGE=1
+Environment=WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland XDG_SESSION_TYPE=wayland NO_AT_BRIDGE=1
 ExecStart=/usr/bin/python3 /opt/kit-mesh/kit_notify.py
 Restart=on-failure
 RestartSec=10

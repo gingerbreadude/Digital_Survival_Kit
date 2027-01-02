@@ -1,0 +1,10 @@
+[Unit]
+Description=Survival Kit battery monitor
+
+[Service]
+ExecStart=/usr/local/sbin/kit-pins battery
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

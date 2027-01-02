@@ -24,6 +24,8 @@ html body .kit-bar-panel .kit-bar-close{width:44px;flex:none;padding:0;font-size
 .kit-bar-message{max-width:88%;padding:6px 10px;border-radius:10px;background:#0a121c;overflow-wrap:anywhere}.kit-bar-message.out{align-self:flex-end;background:#1b334a}
 .kit-bar-panel form{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;border:0;background:none}.kit-bar-panel form.kit-bar-send,.kit-bar-send{display:flex;flex-direction:row;gap:8px}html body .kit-bar-send button{width:auto;flex:none}
 .kit-bar-toasts{display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+.kit-bar-tip{pointer-events:auto;box-sizing:border-box;width:min(340px,calc(100vw - 24px));align-self:flex-end;padding:12px 14px;border:1px solid #ffb454;border-radius:12px;background:var(--kb-bg);color:var(--kb-text);box-shadow:0 6px 20px #000a;font-size:15px;line-height:1.4}.kit-bar-tip p{margin:6px 0;color:inherit}.kit-bar-tip .kit-bar-small{font-size:13px;opacity:.8}
+html body .kit-bar .kit-bar-tip button{min-height:44px;margin:4px 0 0;padding:0 16px;border:1px solid var(--kb-line);border-radius:8px;background:#0a121c;color:var(--kb-text);font:inherit;cursor:pointer}
 html body .kit-bar .kit-bar-toast{display:flex;flex-direction:column;gap:2px;width:min(340px,calc(100vw - 24px));margin:0;padding:10px 14px;border:1px solid var(--kb-accent);border-radius:12px;background:var(--kb-bg);color:var(--kb-text);font:inherit;text-align:left;box-shadow:0 6px 20px #000a;cursor:pointer;overflow-wrap:anywhere}
 .kit-bar-frame{position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147482000;background:#0b111a}
 html.kit-bar-shell,html.kit-bar-shell body{overflow:hidden!important}html.kit-bar-shell body>:not(.kit-bar,.kit-bar-frame){visibility:hidden!important}
@@ -32,3 +34,18 @@ html.kit-bar-shell,html.kit-bar-shell body{overflow:hidden!important}html.kit-ba
 html body .kit-bar-links a{display:flex;align-items:center;min-height:44px;padding:6px 10px;border:1px solid var(--kb-line);border-radius:8px;background:#0a121c;color:var(--kb-text);font-size:14px;line-height:1.25;text-decoration:none}
 html body .kit-bar-links a:hover{border-color:var(--kb-accent)}html body .kit-bar-links a[aria-current]{border-color:var(--kb-accent);color:var(--kb-accent)}
 html body .kit-bar-panel section{margin:0;padding:0;border:0;background:none}
+html body .kit-bar p.kit-bar-quiet{color:#ffb454;font-size:13px;margin:0}.kit-bar-quiet[hidden]{display:none}
+html body .kit-bar .kit-bar-chip.bad{background:#ffb454;color:#1b1206;border-color:#ffb454}
+.kit-bar-jobs{display:flex;flex-direction:column;gap:12px}.kit-bar-jobs article{display:flex;flex-direction:column;gap:6px;margin:0;padding:10px 0 0;border:0;border-top:1px solid var(--kb-line);background:none}
+.kit-bar-jobs article strong{overflow-wrap:anywhere}.kit-bar-jobs a{display:flex;align-items:center;min-height:36px;color:var(--kb-accent);font-size:14px}.kit-bar-jobs progress{width:100%;height:10px;accent-color:var(--kb-accent)}
+.kit-bar-row{flex-wrap:wrap;justify-content:flex-end}.kit-bar-me .kit-bar-label{max-width:160px}
+@media (max-width:480px){.kit-bar-me .kit-bar-label{max-width:84px}.kit-bar-me:not([hidden])~.kit-bar-chip .kit-bar-label{max-width:110px}}
+html body .kit-bar .kit-bar-hold{pointer-events:auto;align-self:flex-end;width:auto;max-width:min(560px,calc(100vw - 24px));margin:0;padding:8px 12px;border:2px solid #ffb454;border-radius:12px;background:var(--kb-bg);color:var(--kb-text);box-shadow:0 6px 20px #000a}
+html body .kit-bar .kit-bar-hold.soon{background:#4a2a08;color:#fff}.kit-bar-hold-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.kit-bar-hold-line p{flex:1 1 200px}
+html body .kit-bar .kit-bar-hold p{margin:0;color:inherit;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.kit-bar-hold-line+.kit-bar-hold-line{margin-top:10px;padding-top:10px;border-top:1px solid var(--kb-line)}
+.kit-bar-hold-acts{display:flex;flex-wrap:wrap;gap:8px}
+html body .kit-bar .kit-bar-hold button{width:auto;min-height:44px;margin:0;padding:0 14px;border:1px solid var(--kb-line);border-radius:8px;background:#0a121c;color:var(--kb-text);font:inherit;font-size:14px;cursor:pointer}
+.kit-bar-critical{display:flex;flex-direction:column;gap:6px}
+.kit-bar-hold:not([hidden])~.kit-bar-panel{max-height:min(560px,calc(100dvh - 210px))}
+html.kit-bar-holding body{padding-bottom:180px}

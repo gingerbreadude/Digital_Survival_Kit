@@ -32,6 +32,7 @@ def tls():
 
 class Push:
     def __init__(self, setting, set_setting):
+        self.skip = lambda conv, body: False      # Talk with the bot alerts nobody
         self.setting, self.set_setting, self.lock = setting, set_setting, RLock()
         self.queue, self.failed = Queue(maxsize=50), False
 
@@ -57,13 +58,41 @@ class Push:
     def topics(self, channels, full):
         found = [{"conv": c["conv"], "name": c["name"], "public": c["public"],
                   "topic": self.topic(c["conv"]) if full or c["public"] else self.shared(c["conv"])} for c in channels]
+        found.append({"conv": "weather", "name": "Weather warnings", "public": False, "topic": self.topic("weather")})      # Meant for everyone
         if full:
             found.append({"conv": "dm", "name": "Direct messages", "public": False, "topic": self.topic("dm:")})
+            found.append({"conv": "seen", "name": "Known radios", "public": False, "topic": self.topic("seen")})
         info = tls()
         return {"ready": self.ready(), "topics": found, "host": info and info["host"], "port": TLS_PORT if info else PORT,
                 "app": (Path(__file__).parent / "apps/ntfy.apk").exists()}
 
+    def seen(self, title, body):
+        """Known radios came on the air. Only people with the "Everything" code get this topic's name."""
+        info = tls()
+        try:
+            self.queue.put_nowait({"topic": self.topic("seen"), "title": title[:120], "message": body, **({"click": f"https://{info['host']}/mesh/radios/"} if info else {})})
+        except Full:
+            log.warning("Phone alerts are backed up; one was skipped")
+
+    def guard(self, title, body):
+        """A device was locked out. Only Kit Administration shows this topic's name."""
+        info = tls()
+        try:
+            self.queue.put_nowait({"topic": self.topic("guard"), "title": title[:120], "message": body, **({"click": f"https://{info['host']}/manager/sign-in/"} if info else {})})
+        except Full:
+            log.warning("Phone alerts are backed up; one was skipped")
+
+    def weather(self, title, body):
+        """An official warning came in by radio."""
+        info = tls()
+        try:
+            self.queue.put_nowait({"topic": self.topic("weather"), "title": title[:120], "message": body, **({"click": f"https://{info['host']}/radio/#weather"} if info else {})})
+        except Full:
+            log.warning("Phone alerts are backed up; one was skipped")
+
     def message(self, conv, name, body):
+        if self.skip(conv, body):
+            return
         where = "Direct message" if conv.startswith("dm:") else conv[4:]
         for topic in (self.topic(conv), self.shared(conv)):
             if topic:

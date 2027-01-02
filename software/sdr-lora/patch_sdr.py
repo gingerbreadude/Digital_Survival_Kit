@@ -24,6 +24,13 @@ for before, now in (("Uses the SDR dongle as an extra Meshtastic receiver. It ca
                     ("and start with [MT].</p>", "and start with [MT] or [MC].</p>")):
     assert PANEL.count(before) == 1
     PANEL = PANEL.replace(before, now)
+PANEL_NETS = PANEL                                        # And the third, before "Listen on LoRa" and its lock
+for before, now in (('<label>Listen to <select id="sdr-net">', '<label>Listen <select id="sdr-mode"><option value="auto">When no LoRa radio is connected</option><option value="on">Always</option><option value="off">Never</option></select></label><label>Network <select id="sdr-net">'),
+                    ('<button id="sdr-toggle"></button>', '<button id="sdr-now" class="primary">Listen on LoRa</button>'),
+                    ('<p class="muted">The dongle does one job at a time. When someone starts the radio page, listening here pauses, and it continues after they stop the receiver.</p>',
+                     '<p class="muted">The dongle does one job at a time. When someone starts the radio page, listening here pauses, and it continues after they stop the receiver. Lock LoRa listening to prevent that.</p><p id="sdr-lock-state"></p><div class="mesh-row"><button id="sdr-lock"></button></div>')):
+    assert PANEL.count(before) == 1
+    PANEL = PANEL.replace(before, now)
 SHOW = '''function showSdr() {
   const s = data.sdr;
   $("sdr").hidden = !s.ready && !s.on;
@@ -96,6 +103,16 @@ for before, now in (('''  $("sdr-page").hidden = ''', '''  if (document.activeEl
                     ('''const s = data.sdr, label = c => c.name + (c.public ? " (public)" : ""),''', '''const s = data.sdr, label = c => c.name.replace(" (MeshCore)", c.public ? " (MeshCore, public)" : " (MeshCore)") + (c.public && !c.name.includes("(MeshCore)") ? " (public)" : ""),''')):
     assert SHOW.count(before) == 1, before
     SHOW = SHOW.replace(before, now)
+SHOW_NETS = SHOW
+for before, now in (('''  $("sdr-toggle").textContent = s.on ? "Stop listening" : "Start listening";
+  $("sdr-toggle").classList.toggle("primary", !s.on);
+''', '''  if (document.activeElement !== $("sdr-mode")) $("sdr-mode").value = s.mode;
+  $("sdr-now").hidden = !["off", "waiting", "radio"].includes(s.state);
+  $("sdr-lock-state").textContent = s.locked ? "Kept for some accounts. The radio page cannot take the dongle while it listens. Accounts & sign-ins shows who can use it." : "Open: anyone on the kit’s network can start, stop or switch LoRa listening.";
+  $("sdr-lock").textContent = s.locked ? "Unlock LoRa listening" : "Lock LoRa listening";
+'''), ('''{off:"Off.", starting:''', '''{off:"Off.", waiting:"Not listening, because a LoRa radio is connected.", starting:''')):
+    assert SHOW.count(before) == 1
+    SHOW = SHOW.replace(before, now)
 CLICK_BEFORE = '''  $("sdr-toggle").onclick = () => act(() => post(base + "option", {name:"sdr"}));
 '''
 CLICK = CLICK_BEFORE + '''  $("relay-source").onchange = () => showRelay();
@@ -111,8 +128,14 @@ CLICK = CLICK_BEFORE + '''  $("relay-source").onchange = () => showRelay();
   };
 '''
 CLICK_LINKS = CLICK
-CLICK += '''  $("sdr-net").onchange = () => { const net = $("sdr-net").value; $("sdr-net").blur(); act(() => post(base + "sdr-link", {action:"net", net})); };
+CLICK += '''  $("sdr-net").onchange = async () => { const net = $("sdr-net").value; $("sdr-net").blur(); if (data.sdr.state === "listening" && window.kitRetuneAsk && !await kitRetuneAsk(net, {up:{tastic:data.radio.connected, core:data.core.connected}})) { $("sdr-net").value = data.sdr.net; return; } act(() => post(base + "sdr-link", {action:"net", net})); };
 '''
+CLICK_NETS = CLICK
+assert CLICK.count(CLICK_BEFORE) == 1
+CLICK = CLICK.replace(CLICK_BEFORE, '''  $("sdr-now").onclick = () => act(async () => { const {busy} = await kitListen(); if (!busy) notice("The SDR starts listening on LoRa in a few seconds."); });
+  $("sdr-mode").onchange = () => { const mode = $("sdr-mode").value; $("sdr-mode").blur(); act(() => post(base + "sdr-link", {action:"mode", mode})); };
+  $("sdr-lock").onclick = () => act(() => kitControl("lora", data.sdr.locked ? "everyone" : "admins"));
+''')
 ABOUT_BEFORE = '''  if (chosen && !data.radio.connected && data.sdr.state === "listening" && !isCore(current) && !chosen.conv.startsWith("dm:")) $("about").textContent += " The kit’s radio is not connected. The SDR is still listening, so new messages appear here, but nobody can answer.";
 '''
 ABOUT = '''  if (chosen && !(isCore(current) ? data.core : data.radio).connected && data.sdr.state === "listening" && isCore(current) === (data.sdr.net === "core") && !chosen.conv.startsWith("dm:")) $("about").textContent += " The kit’s " + (isCore(current) ? "MeshCore" : "Meshtastic") + " radio is not connected. The SDR is still listening, so new messages appear here, but nobody can answer.";
@@ -121,6 +144,8 @@ ROUTE = '''@app.post("/manager/mesh/sdr-link")
 @admin_only
 def relay_action():
     action, data = field("action", 12), request.get_json(silent=True) or {}
+    if action in ("net", "mode") and kit_guard.held("lora") and "lora" not in account()["may"]:
+        abort(403, not_lora())
     try:
         if action == "link":
             relay.link(field("source", 60), field("to", 60), data.get("messages") is not False, data.get("places") is True, data.get("agreed") is True)
@@ -142,6 +167,41 @@ ROUTE = ROUTE.replace('''        else:
             sdr.choose(field("net", 6))
         else:
 ''')
+ROUTE_NETS = ROUTE
+ROUTE = ROUTE.replace('''        else:
+''', '''        elif action == "mode":
+            sdr.set_mode(field("mode", 6))
+        else:
+''') + '''@app.get("/mesh/listen.json")
+@app.get("/manager/mesh/listen.json")
+def listen_view():
+    return jsonify(sdr.summary(False) | {"can": "lora" in account()["may"], "up": {"tastic": bool(radio.iface), "core": bool(core.link)}})
+
+
+@app.post("/mesh/listen")
+@app.post("/manager/mesh/listen")
+def listen_change():
+    """Anyone may use the SDR for LoRa, like the radio page, unless it is kept for some accounts."""
+    found = account()
+    if "lora" not in found["may"]:
+        abort(403, not_lora())
+    limit(("listen", visitor()), 8, 60)
+    what, data = field("do", 6), request.get_json(silent=True) or {}
+    try:
+        if what == "start":
+            return jsonify(ok=True, **sdr.start(data.get("agreed") is True, found["may"]))
+        if what == "stop":
+            sdr.set_mode("off")
+        elif what == "net":
+            sdr.choose(field("net", 6))
+        else:
+            raise ValueError("Unknown action.")
+    except ValueError as error:
+        abort(400, str(error))
+    return jsonify(ok=True)
+
+
+'''
 MESH = {
     "kit-mesh.py": [
         ("from kit_push import Push, tls\n", "from kit_push import Push, tls\nfrom kit_sdr import Listener\nfrom kit_relay import Relay\n"),
@@ -192,6 +252,8 @@ apps = Apps(STATE, setting, set_setting)
     sdr.stop()             # Lets go of the dongle
     radio.stop() '''),
         ('''<section class="panel" id="flash"><h2>''', PANEL + '''<section class="panel" id="flash"><h2>'''),
+        ('''<script src="/mesh/static/sections.js"></script>''', '''<script src="/mesh/static/listen.js"></script><script src="/mesh/static/sections.js"></script>'''),
+        ('''<script src="/mesh/static/radios.js"></script>''', '''<script src="/mesh/static/listen.js"></script><script src="/mesh/static/radios.js"></script>'''),
         ('''@app.post("/manager/mesh/bridge")
 ''', ROUTE + '''@app.post("/manager/mesh/bridge")
 '''),
@@ -258,61 +320,29 @@ apps = Apps(STATE, setting, set_setting)
         ('''  $("toggle-bot").onclick = ''', CLICK + '''  $("toggle-bot").onclick = '''),
     ],
     "static/track.js": [
+        ('''  document.head.append(style);
+''', '''  document.head.append(style);
+  document.head.append(Object.assign(document.createElement("script"), {src:"/mesh/static/listen.js"}));
+'''),
         ('''  const about = p => [ago(p.at), ''', '''  const about = p => [ago(p.at) + (p.via === "sdr" ? ", heard by the SDR" : ""), '''),
     ],
 }
-RADIO = {
-    "app.py": [
-        ("from last_receiver_store import LastReceiverStore\n", "from last_receiver_store import LastReceiverStore\nfrom dongle import Dongle\n"),
-        ("        self.waterfall = WaterfallTap(ROOT/'data'/'radio-iq.sock')\n", "        self.waterfall = WaterfallTap(ROOT/'data'/'radio-iq.sock')\n        self.dongle = Dongle()\n"),
-        ("audio_rate=self.rate, squelch=self.squelch_status)", "audio_rate=self.rate, squelch=self.squelch_status, lora=self.dongle.lora())"),
-        ('''            for worker in self.workers:
-                worker.join(timeout=4)
-''', '''            for worker in self.workers:
-                worker.join(timeout=4)
-            self.dongle.give()
-'''),
-        ('''            args, default_audio_rate = radio_command(config)
-''', '''            args, default_audio_rate = radio_command(config)
-            self.dongle.take()
-'''),
-        ('''            terminate(radio)
-            if self.radio is not radio:
-                terminate(self.radio)
-''', '''            terminate(radio)
-            if self.radio is not radio:
-                terminate(self.radio)
-            if self.resampler is radio:
-                self.dongle.give()
-'''),
-        ('''            self.stop()
-            with self.lock:
-                self.status = "scanning"
-''', '''            self.stop()
-            self.dongle.take()
-            with self.lock:
-                self.status = "scanning"
-'''),
-        ('''                raise ValueError("Spectrum scan timed out")
-            finally:
-''', '''                raise ValueError("Spectrum scan timed out")
-            finally:
-                self.dongle.give()
-'''),
+# What earlier versions of this update wrote where this one writes something else, newest first
+EARLIER = {
+    "kit-mesh.py": [
+        ("from kit_sdr import Listener\n", "from kit_sdr import Listener\nfrom kit_relay import Relay\n"),
+        ("tracker.on_heard = sdr.claim\n", "tracker.on_heard = sdr.claim\nrelay = Relay(bridge, sdr, radio, core, setting, set_setting)\n"),
+        ("    Thread(target=sdr.share, daemon=True).start()\n", "    Thread(target=sdr.share, daemon=True).start()\n    Thread(target=relay.run, daemon=True).start()\n"),
+        (PANEL_NETS, PANEL), (PANEL_LINKS, PANEL), (PANEL_BEFORE, PANEL), (ROUTE_NETS, ROUTE), (ROUTE_LINKS, ROUTE),
     ],
-    "templates/index.html": [
-        ('''<button type="button" id="listen-current">''', '''<p id="lora-note" hidden>The kit is using this receiver to listen for LoRa messages. You can start the radio at any time: LoRa listening pauses until you select Stop receiver.</p><button type="button" id="listen-current">'''),
-    ],
-    "static/app.js": [
-        ("const state=await api('/api/status');$('status').textContent=state.status;", "const state=await api('/api/status');$('status').textContent=state.lora?'LoRa messages':state.status;$('lora-note').hidden=!state.lora;"),
-    ],
+    "static/mesh.js": [(SHOW_NETS, SHOW), (SHOW_LINKS, SHOW), (SHOW_BEFORE, SHOW), (CLICK_NETS, CLICK), (CLICK_LINKS, CLICK), (CLICK_BEFORE, CLICK), (ABOUT_BEFORE, ABOUT)],
 }
 
 
 def main():
     words = sys.argv[1:]
     undo, check, ready = "--undo" in words, "--check" in words, []
-    for flag, edits in (("--mesh", MESH), ("--radio", RADIO)):
+    for flag, edits in (("--mesh", MESH),):
         if flag not in words:
             continue
         root = Path(words[words.index(flag) + 1])

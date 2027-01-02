@@ -1,0 +1,11 @@
+[Unit]
+Description=Survival Kit low power mode after a start
+After=nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-power start
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

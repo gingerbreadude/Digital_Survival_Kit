@@ -6,7 +6,8 @@ cd "$(dirname "$(readlink -f "$0")")"
 [[ $EUID != 0 ]] || { echo "Run without sudo. It asks for your password if packages are missing."; exit 1; }
 [[ $(dpkg --print-architecture) == arm64 ]] || { echo "Needs a 64-bit Raspberry Pi OS."; exit 1; }
 PACKAGES=(python3-flask python3-waitress python3-qrcode python3-cryptography python3-venv python3-gi gir1.2-gtk-3.0
-          pipewire-bin sound-theme-freedesktop bluez nftables polkitd iw openssl curl usbutils)
+          pipewire-bin sound-theme-freedesktop bluez nftables polkitd iw openssl curl usbutils
+          ffmpeg python3-numpy python3-serial zstd gnupg sqlite3 mkvtoolnix fonts-noto-color-emoji)
 MISSING=()
 for p in "${PACKAGES[@]}"; do [[ $(dpkg-query -W -f '${Status}' "$p" 2>/dev/null) == "install ok installed" ]] || MISSING+=("$p"); done
 if (( ${#MISSING[@]} )); then echo "Installing: ${MISSING[*]}"; sudo apt-get update && sudo apt-get install -y --no-install-recommends "${MISSING[@]}"; fi
@@ -31,12 +32,13 @@ get https://github.com/meshtastic/Meshtastic-Android/releases/download/v2.8.6/an
 get https://github.com/zjs81/meshcore-open/releases/download/BETA-99.0.6/app-release.apk apps/meshcore.apk \
   a7f68ca5ceb1f66403c0420f8964dff4122043d5be55797162f81902e4091b80
 # Firmware for the Heltec V4. The lists of files and checksums are in manifest.json
-M=https://github.com/meshcore-dev/MeshCore/releases/download/companion-v1.19.0
+M=https://github.com/meshcore-dev/MeshCore/releases/download
 Z=firmware-esp32s3-2.7.26.54e0d8d.zip
 listed() { python3 -c 'import json; print(*sorted({f"{n} {s}" for k in json.load(open("manifest.json")).values() for v in ("v4", "r8") for _, n, s in k[v]}), sep="\n")'; }
 need=""
 while read -r name sum; do
-  if [[ $name == heltec_* ]]; then get "$M/$name" "firmware/$name" "$sum"
+  if [[ $name == heltec_* ]]; then
+    V=companion-v1.19.0; [[ $name != *repeater* ]] || V=repeater-v1.19.0; get "$M/$V/$name" "firmware/$name" "$sum"
   elif ! echo "$sum  firmware/$name" | sha256sum --quiet -c - >/dev/null 2>&1; then need+="$name "; fi
 done < <(listed)
 if [[ -n $need ]]; then

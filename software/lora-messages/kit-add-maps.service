@@ -1,0 +1,32 @@
+[Unit]
+Description=Survival Kit: adds uploaded maps
+
+[Service]
+Type=oneshot
+User=kit-map-admin
+Group=kit-map-admin
+SupplementaryGroups=kit-add
+ExecStart=/usr/bin/python3 -B /opt/kit-mesh/kit_add_run.py maps
+RuntimeDirectory=kit-add/maps
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/var/cache/kit-map-public
+TimeoutStartSec=infinity
+TimeoutStopSec=15
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=2G
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
