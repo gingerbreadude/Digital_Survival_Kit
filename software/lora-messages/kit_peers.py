@@ -25,7 +25,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import kit_add
-from kit_core import NUMBERED, TAG
+from kit_bridge import IMPORTANT
+from kit_core import LOOSE, NUMBERED, TAG
 from kit_network import HOTSPOT, HOTSPOTS
 from kit_track import SAME, kit_fix, metres
 
@@ -35,8 +36,8 @@ BIND = os.environ.get("KIT_PEERS_BIND", "0.0.0.0")
 VIDEOS = Path(os.environ.get("KIT_VIDEO_MEDIA", "/srv/kit-videos"))
 LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 HELLO, TURN = b"KITLINK1", (10, 60)            # Seconds between visits to a kit that answers, and to one that does not
-NOBODY = ("", "kit")                           # Stands for a radio that a kit does not know
-NEAR = 120                                     # Seconds between two kits that hear the same message
+NOBODY = ("", "kit", "!00000000", "!ffffffff")  # Stands for a radio that a kit does not know
+KEEP = 2000                                    # Messages
 CHUNK, MOST = 1 << 20, 4 << 20
 DAY = 86400
 log = logging.getLogger("kit-mesh.kits")
@@ -48,6 +49,15 @@ def tidy_code(text):
     if len(code) != 28 or set(code) - set(LETTERS):
         raise ValueError("That is not a link code. It has 28 letters and numbers.")
     return code
+
+
+def machine():
+    """A fingerprint of this Pi and its drive, or "" if they cannot be read. It is never shown or sent."""
+    try:
+        drive = re.search(r"\broot=(\S+)", Path(os.environ.get("KIT_CMDLINE", "/proc/cmdline")).read_text())[1]
+        return hashlib.sha256(Path(os.environ.get("KIT_SERIAL", "/proc/device-tree/serial-number")).read_bytes() + drive.encode()).hexdigest()[:16]
+    except (OSError, TypeError):
+        return ""
 
 
 class Box:
@@ -159,11 +169,23 @@ class Peers:
             db.execute("CREATE INDEX IF NOT EXISTS by_message ON kit_items(message)")
             if "sender" not in [c["name"] for c in db.execute("PRAGMA table_info(kit_items)")]:
                 db.execute("ALTER TABLE kit_items ADD COLUMN sender TEXT NOT NULL DEFAULT ''")      # The MeshCore radio that another kit sent it with
-        self.saved = {"code": "", "id": secrets.token_hex(6), "name": "", "store": secrets.token_hex(6), "own": [], "share": [], "bases": {}, "places": True, "files": True, "self": False, "nodes": False, "peers": {}, "addresses": [], "node": "",
+        self.saved = {"code": "", "id": secrets.token_hex(6), "name": "", "store": secrets.token_hex(6), "own": [], "machine": "", "share": [], "bases": {}, "places": True, "files": True, "self": False, "nodes": False, "peers": {}, "addresses": [], "node": "",
                       **json.loads(setting("kits", "{}"))}
+
+        self.know_myself()
 
     def save(self):
         self.set_setting("kits", json.dumps(self.saved))
+
+    def know_myself(self):
+        """A kit that starts from a copied drive, or from a backup on another Pi, is another kit. Two kits with one identity would take each other's messages for their own."""
+        here = machine()
+        if here and self.saved["machine"] != here:
+            if self.saved["machine"]:
+                log.warning("This is another Pi or drive than before, so this kit has a new identity for linked kits")
+                self.saved.update(id=secrets.token_hex(6), store=secrets.token_hex(6))
+            self.saved["machine"] = here
+            self.save()
 
     def on(self):
         return bool(self.saved["code"])
@@ -232,12 +254,13 @@ class Peers:
                               (after, time.time() - 7 * DAY, *shared)).fetchall()
             items = []
             for row in rows[:100]:
-                number = row["packet"] if (row["packet"] or 0) >= NUMBERED else None
-                node = row["node"] if not row["outgoing"] else row["writer"] or (own[0] if row["packet"] and len(own) == 1 else "kit:" + self.saved["id"])
-                uid = row["uid"] or (f"core/{number}" if number else f"{node}/{row['packet']}" if row["packet"] and node not in NOBODY else f"{self.saved['id']}/{self.saved['store']}/{row['id']}")
+                number = row["packet"] if NUMBERED <= (row["packet"] or 0) < LOOSE else None
+                packet = row["packet"] if (row["packet"] or 0) < NUMBERED else None
+                node = row["node"] if not row["outgoing"] else row["writer"] or (own[0] if packet and len(own) == 1 else "kit:" + self.saved["id"])
+                uid = row["uid"] or (f"core/{number}" if number else f"{node}/{packet}" if packet and node not in NOBODY else f"{self.saved['id']}/{self.saved['store']}/{row['id']}-{row['at']:.3f}")      # The time: a copy of this kit, or a backup put back, counts its rows again
                 if not row["uid"]:
                     db.execute("INSERT OR IGNORE INTO kit_items VALUES(?,?,?)", (uid, row["id"], ""))
-                items.append({"uid": uid, "channel": shared[row["conv"]], "node": node, "name": self.name() if row["outgoing"] else row["name"], "body": row["body"], "at": row["at"], "packet": None if number else row["packet"], "number": number, "sender": self.sender(row)})
+                items.append({"uid": uid, "channel": shared[row["conv"]], "node": node, "name": self.name() if row["outgoing"] else row["name"], "body": row["body"], "at": row["at"], "packet": packet, "number": number, "sender": self.sender(row)})
         more = len(rows) > 100
         return items, rows[99]["id"] if more else top, more
 
@@ -465,16 +488,16 @@ class Peers:
                 if had:
                     continue
                 at, node, name = min(float(item["at"]) + shift, now), words(item.get("node"), 40), words(item.get("name"), 40) or "Unknown"
-                packet = next((n for n in (item.get("number"), item.get("packet")) if type(n) is int and 0 < n < 2 * NUMBERED), None)
+                packet = next((n for n in (item.get("number"), item.get("packet")) if type(n) is int and 0 < n < LOOSE), None)
                 sender = words(item.get("sender"), 40) or (name if node.startswith("core:") and name != "Unknown" else "")
                 if conv == KITS:
                     same = None
-                elif packet and packet >= NUMBERED:             # MeshCore. The number comes from the sender's name, time and words
-                    same = db.execute("SELECT id FROM messages WHERE packet=? AND conv=? AND body=?", (packet, conv, body)).fetchone() or self.heard_too(db, conv, body, at, sender, uid, True)
+                elif packet and packet >= NUMBERED:             # MeshCore. The number is a fingerprint of the sender's name, time and words
+                    same = db.execute("SELECT id FROM messages WHERE packet=? AND conv=? AND body=?", (packet, conv, body)).fetchone()
                 elif packet:                                    # This kit's own radio may have heard or sent it
-                    same = self.same_packet(db, conv, packet, node, name, body)
-                else:
-                    same = self.heard_too(db, conv, body, at, sender, uid)
+                    same = self.same_packet(db, conv, packet, node, body)
+                else:                                           # Nothing proves that it is the same as another one
+                    same = None
                 if same:
                     db.execute("INSERT OR IGNORE INTO kit_items VALUES(?,?,?)", (uid, same["id"], sender))
                     continue
@@ -482,6 +505,9 @@ class Peers:
                 db.execute("INSERT INTO kit_items VALUES(?,?,?)", (uid, row.lastrowid, sender))
                 if now - at < 900:
                     fresh.append((conv, name, body))
+            last = db.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0
+            db.execute("DELETE FROM messages WHERE id <= ?", (last - KEEP,))
+            db.execute("DELETE FROM kit_items WHERE message <= ?", (last - 10 * KEEP,))      # Kept longer, so no kit brings an old message back
         for place in (answer.get("places") or [])[:400] if self.saved["places"] else []:
             conv, node = shared.get(place.get("channel")), words(place.get("node"), 60)
             lat, lon, at = float(place["lat"]), float(place["lon"]), min(float(place["at"]) + shift, now)
@@ -492,32 +518,19 @@ class Peers:
             if not last or at > last + 5:
                 bits = place["bits"] if type(place.get("bits")) is int else None
                 self.place(node, words(place.get("name"), 40) or node, conv, lat, lon, int(place["alt"]) if isinstance(place.get("alt"), (int, float)) else None, bits, at)
-        for item in fresh[-5:]:
-            self.on_message(*item)
+        for n, item in enumerate(fresh):                          # After a while apart, many come at once. Not all of them ring, but every important one does
+            if n >= len(fresh) - 5 or IMPORTANT.match(item[2]):
+                self.on_message(*item)
 
-    def same_packet(self, db, conv, packet, node, name, body):
+    def same_packet(self, db, conv, packet, node, body):
         """The same message by its packet number. Every radio counts its own packets, so two radios can use the same number, and one radio can use it again.
-        So the text must match, and the radio that wrote it. Without that radio's ID on both sides, its name must match. When in doubt, both stay."""
-        for row in db.execute("SELECT id, outgoing, node, name, body, writer FROM messages WHERE packet=? AND conv=? ORDER BY id DESC", (packet, conv)):
+        So the text must match, and the ID of the radio that wrote it. A name proves nothing: two people may both be "John". Without an ID on both sides,
+        both messages stay: a double is better than a missing person."""
+        for row in db.execute("SELECT id, outgoing, node, body, writer FROM messages WHERE packet=? AND conv=? ORDER BY id DESC", (packet, conv)) if node not in NOBODY else ():
             wrote = row["node"] if not row["outgoing"] else row["writer"] or (node if node in self.saved["own"] else "")
-            if row["body"] != body:
-                continue
-            if wrote not in NOBODY and node not in NOBODY:
-                if wrote == node:
-                    return row
-            elif not row["outgoing"] and name == row["name"] != "Unknown":
+            if row["body"] == body and wrote == node:
                 return row
         return None
-
-    def heard_too(self, db, conv, body, at, sender, uid, plain=False):
-        """The same MeshCore message, when this kit received it itself and one side has no number for it. Several people may well write the same word,
-        such as "Safe", so the sender must match, and two messages from one kit are never the same one. When in doubt, both stay: a double is better
-        than a missing person. plain: only messages without a number."""
-        if not sender:
-            return None
-        rows = db.execute("SELECT m.*, COALESCE((SELECT MAX(sender) FROM kit_items WHERE message=m.id),'') AS sender FROM messages m WHERE conv=? AND body=? AND ABS(at-?)<? ORDER BY ABS(at-?)", (conv, body, at, NEAR, at)).fetchall()
-        source = uid.rpartition("/")[0] + "/"
-        return next((r for r in rows if self.sender(r) == sender and not (plain and r["packet"]) and not any(k["uid"].startswith(source) for k in db.execute("SELECT uid FROM kit_items WHERE message=?", (r["id"],)))), None)
 
     def place(self, node, name, conv, lat, lon, alt, bits, at):
         """Like the tracker's own, but this does not count as a radio that this kit heard."""

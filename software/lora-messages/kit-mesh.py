@@ -37,7 +37,7 @@ from kit_apps import LARGEST, Apps
 from kit_bluetooth import Bluetooth, BluetoothInterface, NeedsPairing
 from kit_bot import COMMANDS, MARK, Bot, from_bot
 from kit_bridge import PIN, Bridge
-from kit_core import ADVERTS, TAG, Core
+from kit_core import ADVERTS, LOOSE, NUMBERED, TAG, Core
 from kit_firmware import Firmware
 from kit_flash import Flasher, REGIONS as FLASH_REGIONS
 from kit_hotspot import Hotspot, NetworkInterface
@@ -48,7 +48,7 @@ from kit_pins import Pins
 from kit_power import Power
 from kit_time import Clock
 from kit_network import Https, Network
-from kit_peers import KITS, Peers
+from kit_peers import KITS, NOBODY, Peers
 from kit_push import Push, tls
 from kit_seen import AWAY, Seen
 import kit_audit
@@ -148,15 +148,22 @@ def set_setting(name, value):
                    (name, value))
 
 
+def stored(db, node, body, packet):
+    """Is this message here already, from the same radio? One whose radio is unknown never is."""
+    if packet >= NUMBERED:                                       # MeshCore: the number covers the sender's name, time and words
+        return db.execute("SELECT id, status FROM messages WHERE packet=? AND body=? AND at>?", (packet, body, time.time() - 600 if packet >= LOOSE else 0)).fetchone()
+    return None if node in NOBODY else db.execute("SELECT id, status FROM messages WHERE packet=? AND node=? AND body=? AND outgoing=0", (packet, node, body)).fetchone()
+
+
 def store(conv, outgoing, node, name, body, packet, status, detail=""):
     with closing(connect()) as db, db:
-        if packet and not outgoing and db.execute(
-                "SELECT 1 FROM messages WHERE packet=? AND node=? AND body=? AND outgoing=0", (packet, node, body)).fetchone():
+        known = packet and not outgoing and stored(db, node, body, packet)
+        if known:
             return False
         added = db.execute("INSERT INTO messages(conv,outgoing,node,name,body,at,packet,status,detail)"
                    " VALUES(?,?,?,?,?,?,?,?,?)",
                    (conv, outgoing, node, name, body, time.time(), packet, status, detail))
-        if outgoing and packet and radio.iface:                   # Another radio may be connected later
+        if outgoing and packet and packet < NUMBERED and radio.iface:                   # Another radio may be connected later
             db.execute("UPDATE messages SET writer=? WHERE id=?", (radio.my_id(), added.lastrowid))
         if not outgoing and from_bot(body):
             db.execute("UPDATE messages SET bot=1, peer=node WHERE id=?", (added.lastrowid,))

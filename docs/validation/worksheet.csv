@@ -1,0 +1,63 @@
+﻿Plan,Test,Title,Expected,What happened,Kit version,Date,Who,Result
+Recovery,R1,The source is good,"The offline installer says Ready, not only On the kit or Checked. The full backup ends without a warning. Both files have today's date.",,,,,not done
+Recovery,R2,Complete recovery onto an empty drive (ERASES a TEST drive),"The installer ends with DONE and no error. The made-up messages, account and post from before the configuration backup are there. V1 to V22 pass.",,,,,not done
+Recovery,R3,Recovery on another Raspberry Pi 5,It starts without changes. It counts as a new kit in the list of the other kits. The old entry becomes out of reach. Messages that both kits had are not shown twice.,,,,,not done
+Recovery,R4,Nothing but the cached files: no network at all (ERASES a TEST drive),"ip route shows no default route, before and after. The installer never waits for the internet and ends with DONE.",,,,,not done
+Recovery,R5,Everything that can be restored came back,All are there. The last command copies nothing and says how many files it checked.,,,,,not done
+Recovery,R6,"Start from a cloned drive, with the original unplugged (ERASES a TEST drive)","findmnt names the clone. V1 to V22 pass. The clone has its own identity for linked kits. A made-up ""Safe"" from the clone and one from the original both arrive on a third kit.",,,,,not done
+Recovery,R7,The file system and the databases are sound,fsck finds nothing to repair. dmesg prints nothing. Every database says ok.,,,,,not done
+Recovery,R8,The power goes during a restore,"Each time, all of the old data or all of the new data is there, never some of each. The page says what happened. The next restore works.",,,,,not done
+Recovery,R9,The power goes while it goes back to the old data,All data is from one side. Starting undo again does no harm.,,,,,not done
+Recovery,R10,Damaged installation media and damaged backups,"The installer names the damaged part and stops before it changes the system. The restore refuses and says that nothing was changed. content leaves the damaged file out, names it, and copies the rest.",,,,,not done
+Recovery,R11,Not enough room,"Each one stops before it changes anything and says how much room it needs. With room again, both work.",,,,,not done
+Recovery,R12,The USB drive or the network share goes away,The page says that the connection was lost. The last complete backup still restores. The second try goes on where it stopped.,,,,,not done
+Recovery,R13,The backup before the last one,"content says that it uses the last complete backup, and the shared file is the old one. The older installer works too.",,,,,not done
+Recovery,R14,Ten cold starts,"Ten of ten starts work. The home page opens within 3 minutes. No failed services, except for equipment that you unplugged or a network drive that is not there.",,,,,not done
+Recovery,R15,A person who never saw the kit,"They reach a working home page within 4 hours without help. They can say whether all data came back, from what the screen told them.",,,,,not done
+Recovery,R16,"Older backup, newer kit","Messages, accounts and channels are there. Both kits exchange messages. Some MeshCore messages can show twice. None is missing.",,,,,not done
+Recovery,R17,The readiness page tells the truth,"It says what is missing, and not Ready. After you put it back, it says Ready again, also without internet.",,,,,not done
+Field,F1,Direct and group messages,"At least 95 % of the group messages and all direct messages that say delivered arrive. Half of them within 10 s, 95 % within 60 s.",,,,,not done
+Field,F2,"One message, several receivers",Each kit shows each message once. Each message raises one alert on each kit.,,,,,not done
+Field,F3,"Between Meshtastic and MeshCore, both ways",All arrive on the other side with [MT] or [MC] and the writer's name. None goes to another channel.,,,,,not done
+Field,F4,No loops,"Each message is sent on by radio at most once by each kit. After two minutes, the kits send nothing more.",,,,,not done
+Field,F5,Two people called John,All 6 Meshtastic check-ins show on every kit. All MeshCore check-ins show that were not sent in the same second.,,,,,not done
+Field,F6,Important messages and power cuts,"Each important message arrives at least once, or the kit says that it could not be confirmed.",,,,,not done
+Field,F7,"No answer, and a limited number of tries","It is sent 3 times and no more, with about 1 and 5 minutes between. The page says that no radio confirmed it, and never that it was delivered.",,,,,not done
+Field,F8,Radios that come and go,"The page shows within 2 minutes that the radio is gone. It is back within 3 minutes after you plug it in, without a restart. The kit says which messages were not sent.",,,,,not done
+Field,F9,"A full queue, and messages that are too old","The sixth from one person, and the 21st in all, are refused with a message. After 6 hours the rest are reported as not passed on. Nothing is sent when the radio comes back later.",,,,,not done
+Field,F10,Kits that were apart,"Within 5 minutes after the last connection, all kits have all messages. None that both heard shows twice.",,,,,not done
+Field,F11,Places and waypoints,Each place shows on both kits within its interval plus 2 minutes. No place reaches a channel that was not ticked.,,,,,not done
+Field,F12,Several people ask the bot,Each gets their own topic and its next part. The first answer comes within 60 s on a quiet channel.,,,,,not done
+Field,F13,Guests and channel codes,"Without the code, no private message, name or place shows. Too many wrong codes lock the phone out for a while.",,,,,not done
+Field,F14,Alerts,The kit's screen wakes and shows both. Each phone that chose alerts gets one alert within 30 s.,,,,,not done
+Field,F15,Two people want the SDR,"Everyone who uses it is told. LoRa listening goes on after the radio is turned off. With the lock, the second person is refused with a reason.",,,,,not done
+Field,F16,"A bad connection, and long without internet","As F10. All pages open in the morning, and the clocks are less than 1 s apart if both have GPS.",,,,,not done
+Field,F17,Clocks that differ,"No message is missing. Some can show twice, because the kit does not trust a time that differs by more than an hour. Times on kit A stay right.",,,,,not done
+Field,F18,Low power mode while people talk,The same results as before. Less power than before.,,,,,not done
+Endurance,E1,"2 hours, everything once",No service restarts by itself. All numbers stay inside the limits.,,,,,not done
+Endurance,E2,24 hours alone,"47 or more of 48 messages arrive. GPS has a fix for 95 % of the time, under open sky. No service restarts by itself.",,,,,not done
+Endurance,E3,"72 hours, mixed use",Everything comes back each time without help. No data is lost.,,,,,not done
+Endurance,E4,7 days without any network,"Everything works on day 7 as on day 1. With GPS, the clock is off by less than 1 s. Nothing waits for the internet.",,,,,not done
+Endurance,E5,30 days (optional),"No repair was needed. The growth of storage, times twelve, leaves the drive less than 80 % full after a year.",,,,,not done
+After recovery,V1,Home page,Opens on the kit's screen and on a phone,,,,,not done
+After recovery,V2,Administration,"Sign-in works, a wrong password is refused, and every page in the list opens",,,,,not done
+After recovery,V3,Accounts,A basic account opens only what it may,,,,,not done
+After recovery,V4,GPS,Kit Health shows a fix under open sky within 15 minutes,,,,,not done
+After recovery,V5,PPS,Kit Health names PPS as the clock. chronyc sources marks PPS with a star,,,,,not done
+After recovery,V6,Offline maps,Three areas open at street level with the network unplugged,,,,,not done
+After recovery,V7,Terrain,Hills and contour lines show in an area that has them,,,,,not done
+After recovery,V8,Wikipedia,Ten searches find the right article,,,,,not done
+After recovery,V9,Video,"Three videos play to the end, and you can jump in them",,,,,not done
+After recovery,V10,SDR,"An FM or weather station is heard, and the waterfall moves",,,,,not done
+After recovery,V11,Meshtastic,A test message goes out and comes in on a private test channel,,,,,not done
+After recovery,V12,MeshCore,The same with a MeshCore radio,,,,,not done
+After recovery,V13,Message board,"An old post is there, and a new one shows on a second device",,,,,not done
+After recovery,V14,Bot,"ping and wiki water are answered on a private channel, and not on a public one",,,,,not done
+After recovery,V15,Kit's Wi-Fi,A phone joins with the printed code and gets an address,,,,,not done
+After recovery,V16,Names on its Wi-Fi,"The kit's name opens the home page from that phone, with mobile data off",,,,,not done
+After recovery,V17,Fan,Goes on and off at the temperatures you set,,,,,not done
+After recovery,V18,Temperature,Below 80 °C after 30 minutes of video and map use. vcgencmd get_throttled says 0x0,,,,,not done
+After recovery,V19,Low power mode,"Turns on and off, lasts through a restart, and messages still arrive",,,,,not done
+After recovery,V20,Backup page,Shows the right date of the last backup,,,,,not done
+After recovery,V21,Ready for an emergency,"Says Ready after Check now, without internet",,,,,not done
+After recovery,V22,Services,systemctl --failed lists nothing that you cannot explain,,,,,not done

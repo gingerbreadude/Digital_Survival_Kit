@@ -430,9 +430,9 @@ class Listener:
         mark, hops, what = found
         now, passing = time.time(), None
         with self.lock:
-            if ("core", mark) in self.seen:
+            if now - self.seen.get(("core", mark), 0) < 600:       # A radio whose clock was never set can send the very same packet again later
                 return
-            self.seen["core", mark] = "heard"
+            self.seen["core", mark] = now
             while len(self.seen) > 2000:
                 self.seen.popitem(last=False)
             self.heard.append((now, what[1] if what and what[0] == "advert" else "", bool(what)))
@@ -448,10 +448,10 @@ class Listener:
                 name, found, body = text.partition(": ")
                 name, body = (name, body) if found else ("Unknown", text)
                 name, body = (re.sub(r"[\x00-\x1f]+", " ", name).strip() or "Unknown")[:40], body.strip("\0 \n")[:500]
-                if not body or self.core.link and name == self.core.info.get("name"):          # The kit itself, repeated by another radio
-                    return
                 packet = self.core.number(conv, stamp, text)
-                if ("core", packet) not in self.claimed:
+                if not body or packet in self.core.own:             # The kit itself, repeated by another radio. Its name alone is no proof
+                    return
+                if now - self.claimed.get(("core", packet), 0) > 600:
                     self.waiting.append((wait, "core", packet, hops, snr, now, conv, (name, body)))
                 passing = conv, name, body
         if passing:
@@ -463,7 +463,7 @@ class Listener:
         with self.lock:
             self.claim("core", packet)
             with closing(self.connect()) as db, db:
-                return db.execute("UPDATE messages SET status='received', detail=? WHERE packet=? AND outgoing=0 AND status='sdr'", (detail, packet)).rowcount > 0
+                return db.execute("UPDATE messages SET status='received', detail=? WHERE packet=? AND outgoing=0 AND status='sdr' AND at>?", (detail, packet, time.time() - 600)).rowcount > 0
 
     def show_core(self, node, packet, hops, snr, at, conv, what):
         if packet == "place":

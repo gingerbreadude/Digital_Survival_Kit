@@ -205,12 +205,9 @@ def listen_change():
 MESH = {
     "kit-mesh.py": [
         ("from kit_push import Push, tls\n", "from kit_push import Push, tls\nfrom kit_sdr import Listener\nfrom kit_relay import Relay\n"),
-        ('''        if packet and not outgoing and db.execute(
-                "SELECT 1 FROM messages WHERE packet=? AND node=? AND body=? AND outgoing=0", (packet, node, body)).fetchone():
+        ('''        if known:
             return False
-''', '''        known = packet and not outgoing and db.execute(
-                "SELECT id, status FROM messages WHERE packet=? AND node=? AND body=? AND outgoing=0", (packet, node, body)).fetchone()
-        if known and known["status"] == "sdr" != status:       # The kit's own radio now has it too
+''', '''        if known and known["status"] == "sdr" != status:       # The kit's own radio now has it too
             db.execute("UPDATE messages SET status=?, detail=?, name=? WHERE id=?", (status, detail, name, known["id"]))
             return known["id"]
         if known:

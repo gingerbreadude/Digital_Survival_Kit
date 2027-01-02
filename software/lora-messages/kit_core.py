@@ -1,5 +1,6 @@
 """A MeshCore radio on USB, used next to the kit's Meshtastic radio."""
 import asyncio
+from collections import deque
 from concurrent.futures import CancelledError
 from hashlib import sha256
 import logging
@@ -13,6 +14,8 @@ from urllib.parse import quote
 from kit_bot import split
 
 NUMBERED = 1 << 56             # Marks the numbers that the kit works out for MeshCore messages
+LOOSE = 1 << 57                # Also marks those that are sure for a few minutes only, and only on this kit
+CLOCK_OFF = 3600               # Seconds. A MeshCore radio whose clock was never set starts at the same time again after each restart, so its times repeat
 BANDS, WIDTHS = ((410, 525), (863, 870), (902, 928)), (62.5, 125, 250, 500)           # MHz and kHz MeshCore can be set to
 log = logging.getLogger("kit-mesh.core")
 TAG = " (MeshCore)"            # Ends the name of every MeshCore channel. Meshtastic names are too short to end like this
@@ -32,6 +35,7 @@ class Core:
         self.wake, self.problem = Event(), ""
         self.link = self.trying = self.chosen = None
         self.fails, self.later, self.probed = {}, {}, set()
+        self.stamp, self.own = 0, deque(maxlen=500)            # The fingerprints of what this kit sent, to know it when another radio repeats it
         self.loop = self.mc = None
         self.clear()
         self.on_text = lambda conv, name, text: None          # The bridge listens here
@@ -261,13 +265,13 @@ class Core:
 
     @staticmethod
     def number(conv, stamp, text):
-        """MeshCore messages have no number of their own. The time and the text that the sender's radio wrote make one that every kit finds.
-        Too large to be a Meshtastic packet number, so the two never mix."""
-        return int.from_bytes(sha256(f"{conv}\n{stamp}\n".encode() + text.strip("\0 \n").encode()).digest()[:7], "big") | NUMBERED
+        """MeshCore messages have no number of their own, and name their sender without proof. The time, the name and the text that the sender's radio
+        wrote make a fingerprint that every kit finds. Too large to be a Meshtastic packet number, so the two never mix."""
+        return int.from_bytes(sha256(f"{conv}\n{stamp}\n".encode() + text.strip("\0 \n").encode()).digest()[:7], "big") | NUMBERED | (LOOSE if abs(time.time() - stamp) > CLOCK_OFF else 0)
 
     def keep(self, conv, node, name, body, detail, signal, direct, late, heard=None):
         if not heard or not self.on_heard(conv, *heard, detail):
-            if not self.store(conv, False, node, name, body, self.number(conv, *heard) if heard and heard[0] else None, "received", detail):
+            if not self.store(conv, False, node, name, body, self.number(conv, *heard) if heard else None, "received", detail):
                 return                                               # The radio handed it over twice
             self.radio.alerts.message(conv, name, body)
             self.radio.push.message(conv, name, body)
@@ -355,8 +359,11 @@ class Core:
         slot = next((c for c in self.slots if c["conv"] == conv), None)
         if slot is None:
             raise ValueError("That channel is no longer on the radio.")
-        await self.ask("send_chan_msg", slot["index"], text)
-        return self.store(conv, True, source, "Survival Kit", text, None, "sent")
+        self.stamp = max(int(time.time()), self.stamp + 1)           # Never the same twice: the mesh drops a message that equals the last one
+        number = self.number(conv, self.stamp, f"{self.info.get('name', '')}: {text}")
+        self.own.append(number)
+        await self.ask("send_chan_msg", slot["index"], text, self.stamp)
+        return self.store(conv, True, source, "Survival Kit", text, number, "sent")
 
     def expired(self, code):
         message = self.acks.pop(code, None)

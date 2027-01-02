@@ -17,7 +17,9 @@ Messages add-on:
 - **Recovery**: a restore that was cut off now leaves a clear warning with steps, the last restore can be undone, and the kit checks that its services came back. One earlier backup is kept when there is room.
 - Kit Administration has a better search, foldable groups, and a short status summary.
 - Equal packet numbers from two radios no longer hide a message, a new Wikipedia search forgets the last one, and important messages report more truthfully what became of them.
-- **Linked kits** show a message once only when its text and its sender agree. When they are not sure, they show both, so two people who write the same words are never counted as one. Each kit's own messages keep their number when its radio is replaced.
+- **Linked kits** join two messages only with proof: the ID of the radio and the packet number, or for MeshCore the exact time, name, and words. A name alone proves nothing, so two people called John who both write "Safe" stay two. When a kit is not sure, it shows both. With an older version on one of the kits, some MeshCore messages can appear twice.
+- A kit that starts from a copied drive, or from a backup on another Pi, gets its own identity for linked kits. Important messages always ring, also when many arrive at once after a time apart.
+- Printable [plans for tests on real hardware](docs/validation/index.html): recovery, radios and several kits, endurance and power, with a worksheet.
 - A restore refuses a backup with a damaged database before it changes anything, and names what it could not put back. Maps and videos from a full backup are not called complete when its list of checksums is damaged or cut short.
 - One damaged important message on the drive no longer stops the others, and people are told about it.
 - Radio health and history, a survey of LoRa activity, and search and subtabs in Manage Messages.

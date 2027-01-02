@@ -74,6 +74,7 @@ Saved-file playback has been tested; online YouTube downloading has not been val
 - [Messages add-on](software/lora-messages/README.md)
 - [SDR listening add-on](software/sdr-lora/README.md)
 - [Validation report](docs/validation-status.md)
+- [Plans for tests on real hardware](docs/validation/index.html)
 
 ## Building the enclosure
 
