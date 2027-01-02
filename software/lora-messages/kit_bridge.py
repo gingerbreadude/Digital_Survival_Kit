@@ -44,7 +44,24 @@ class Urgent:
         if connect:
             with closing(connect()) as db, db:
                 db.execute("CREATE TABLE IF NOT EXISTS urgent (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL)")
-                self.items = {row["id"]: json.loads(row["data"]) for row in db.execute("SELECT * FROM urgent ORDER BY id")}
+                self.items = {row["id"]: self.read(row) for row in db.execute("SELECT * FROM urgent ORDER BY id")}
+
+    @staticmethod
+    def read(row):
+        """One damaged entry must not stop the service, and must not disappear either."""
+        try:
+            item = json.loads(row["data"])
+            if item["state"] == "waiting" or item["ended"]:
+                item["parts"], item["until"], item["source"], item["to"], item["text"], item["next"], item["errors"], item["link"], item["owner"], item["at"], item["why"]
+                return item
+        except (ValueError, KeyError, TypeError):
+            pass
+        text = re.search(r'"text": "([^"\\]{1,200})', str(row["data"]))
+        source = re.search(r'"source": "((?:pub|prv):[^"\\]{1,60})"', str(row["data"]))
+        log.error("Important message %s could not be read from the drive", row["id"])
+        now = time.time()
+        return {"id": row["id"], "owner": "", "link": "", "source": source[1] if source else "", "to": "", "from_core": False, "name": "", "text": text[1] if text else "(not readable)", "at": now, "until": now, "parts": None, "errors": 0, "next": 0,
+                "state": "failed", "why": "The kit's drive damaged it, so it was not passed on.", "ended": now, "reported": False}
 
     def save(self, item):
         """If the drive is full or failing, the message stays in memory and goes out all the same. It is saved as soon as that works again."""

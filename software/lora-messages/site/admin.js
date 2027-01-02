@@ -25,24 +25,28 @@ for (const group of document.querySelectorAll("#groups > section")) {
 const SAME = ["restore recover recovery rebuild reinstall rescue", "backup clone duplicate image copy", "battery power energy runtime", "gps gnss satellite satellites position location", "radio sdr receiver frequency", "mesh lora meshtastic meshcore",
   "permission permissions account accounts user users access rights", "notification notifications alert alerts sound sounds popup", "storage disk drive space", "audit log logs logging history activity", "certificate https encryption tls", "wifi wireless hotspot network networks", "password passwords passcode", "temperature fan cooling heat", "update updates upgrade"].map(words => words.split(" "));
 const split = text => text.toLowerCase().replace(/wi-fi/g, "wifi").split(/[^a-z0-9]+/).filter(Boolean);
+// 10: the word is in the title. 5: a keyword. 1 to 3: only part of a word, or a word with the same meaning
 const score = (word, title, about, keys) => {
   const starts = list => list.some(w => w.startsWith(word));
   if (title.includes(word)) return 10;
   if (starts(title)) return 8;
   const same = word.length < 3 ? [] : SAME.filter(group => group.some(w => w === word || word.length > 3 && w.startsWith(word))).flat();
   const more = same.some(w => title.includes(w)) ? 2 : 0;
-  if (keys.includes(word)) return 5 + more;
+  if (keys.includes(word)) return (about.includes(word) ? 6 : 5) + more;
   if (about.includes(word)) return 4 + more;
   if (starts(keys) || starts(about)) return 3 + more;
   return more ? more : same.some(w => keys.includes(w)) ? 1 : 0;
 };
 const FILLER = new Set("a an the to of my how do i can in on for and is where what".split(" "));
 const search = text => {
-  const all = split(text), useful = all.filter(w => !FILLER.has(w)), words = useful.length ? useful : all;
+  const all = split(text), useful = all.filter(w => !FILLER.has(w)), words = useful.length ? useful : all, phrase = words.join(" ");
   const found = [...document.querySelectorAll("#groups [data-words]")].map((item, at) => {
     const head = item.querySelector("strong, summary"), title = split(head.textContent), about = split(item.querySelector("a > span")?.textContent ?? ""), keys = split(item.dataset.words);
-    const points = words.map(word => score(word, title, about, keys));
-    return {item, at, points: points.every(Boolean) ? points.reduce((a, b) => a + b, 0) + (title.join(" ").startsWith(words.join(" ")) ? 5 : 0) : 0};
+    const own = words.map(word => score(word, title, about, keys)), side = split(item.dataset.with ?? "");
+    // data-with: words that fit here only next to one that is about this item, such as "restore" next to "radio"
+    const points = own.map((n, i) => side.includes(words[i]) ? own.some((m, k) => k !== i && m >= 3) ? Math.max(n, 5) : 0 : n);
+    const name = title.join(" "), exact = name === phrase ? 20 : name.startsWith(phrase) ? 10 : words.length > 1 && ` ${name} ${about.filter(w => !FILLER.has(w)).join(" ")} `.includes(` ${phrase} `) ? 5 : 0;
+    return {item, at, points: points.every(Boolean) ? points.reduce((a, b) => a + b, 0) + exact : 0};
   }).filter(f => f.points).sort((a, b) => b.points - a.points || a.at - b.at);
   return found.some(f => f.points >= 3 * words.length) ? found.filter(f => f.points > words.length) : found;      // Good matches push out the weakest ones
 };

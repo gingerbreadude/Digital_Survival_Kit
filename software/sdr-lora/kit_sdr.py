@@ -450,21 +450,16 @@ class Listener:
                 name, body = (re.sub(r"[\x00-\x1f]+", " ", name).strip() or "Unknown")[:40], body.strip("\0 \n")[:500]
                 if not body or self.core.link and name == self.core.info.get("name"):          # The kit itself, repeated by another radio
                     return
-                packet = self.core_id(conv, stamp, text)
+                packet = self.core.number(conv, stamp, text)
                 if ("core", packet) not in self.claimed:
                     self.waiting.append((wait, "core", packet, hops, snr, now, conv, (name, body)))
                 passing = conv, name, body
         if passing:
             self.on_text(*passing)
 
-    @staticmethod
-    def core_id(conv, stamp, text):
-        """Too large to be a Meshtastic packet number, so the two never mix."""
-        return int.from_bytes(sha256(f"{conv}\n{stamp}\n".encode() + text.strip("\0 \n").encode()).digest()[:7], "big") | 1 << 56
-
     def core_heard(self, conv, stamp, text, detail):
         """The kit's MeshCore radio has this message. Returns True if the dongle's copy was already shown; it then becomes the radio's."""
-        packet = self.core_id(conv, stamp, text)
+        packet = self.core.number(conv, stamp, text)
         with self.lock:
             self.claim("core", packet)
             with closing(self.connect()) as db, db:

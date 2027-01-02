@@ -17,6 +17,9 @@ Messages add-on:
 - **Recovery**: a restore that was cut off now leaves a clear warning with steps, the last restore can be undone, and the kit checks that its services came back. One earlier backup is kept when there is room.
 - Kit Administration has a better search, foldable groups, and a short status summary.
 - Equal packet numbers from two radios no longer hide a message, a new Wikipedia search forgets the last one, and important messages report more truthfully what became of them.
+- **Linked kits** show a message once only when its text and its sender agree. When they are not sure, they show both, so two people who write the same words are never counted as one. Each kit's own messages keep their number when its radio is replaced.
+- A restore refuses a backup with a damaged database before it changes anything, and names what it could not put back. Maps and videos from a full backup are not called complete when its list of checksums is damaged or cut short.
+- One damaged important message on the drive no longer stops the others, and people are told about it.
 - Radio health and history, a survey of LoRa activity, and search and subtabs in Manage Messages.
 - The guide covers all of this, and how to trust the kit's certificate.
 

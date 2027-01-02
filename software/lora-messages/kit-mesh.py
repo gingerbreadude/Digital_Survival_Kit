@@ -130,6 +130,8 @@ with closing(connect()) as _db, _db:
                     _db.execute("UPDATE messages SET bot=1, peer=? WHERE id=?", (_asked["node"], _row["id"]))
                 elif not _row["outgoing"]:
                     _db.execute("UPDATE messages SET bot=1, peer=node WHERE id=?", (_row["id"],))
+    if "writer" not in [row["name"] for row in _db.execute("PRAGMA table_info(messages)")]:       # The radio that sent it, for messages of the kit itself
+        _db.execute("ALTER TABLE messages ADD COLUMN writer TEXT NOT NULL DEFAULT ''")
     # A restart loses track of acknowledgements that were still pending.
     _db.execute("UPDATE messages SET status='unknown' WHERE status='sending'")
 
@@ -149,11 +151,13 @@ def set_setting(name, value):
 def store(conv, outgoing, node, name, body, packet, status, detail=""):
     with closing(connect()) as db, db:
         if packet and not outgoing and db.execute(
-                "SELECT 1 FROM messages WHERE packet=? AND node=? AND outgoing=0", (packet, node)).fetchone():
+                "SELECT 1 FROM messages WHERE packet=? AND node=? AND body=? AND outgoing=0", (packet, node, body)).fetchone():
             return False
         added = db.execute("INSERT INTO messages(conv,outgoing,node,name,body,at,packet,status,detail)"
                    " VALUES(?,?,?,?,?,?,?,?,?)",
                    (conv, outgoing, node, name, body, time.time(), packet, status, detail))
+        if outgoing and packet and radio.iface:                   # Another radio may be connected later
+            db.execute("UPDATE messages SET writer=? WHERE id=?", (radio.my_id(), added.lastrowid))
         if not outgoing and from_bot(body):
             db.execute("UPDATE messages SET bot=1, peer=node WHERE id=?", (added.lastrowid,))
         db.execute("DELETE FROM messages WHERE id <= (SELECT MAX(id) FROM messages) - ?", (KEEP,))
@@ -902,8 +906,8 @@ class Radio:
                 return
             reason = decoded.get("routing", {}).get("errorReason", "NONE")
             with self.lock, closing(connect()) as db, db:
-                row = db.execute("SELECT id, conv, status FROM messages WHERE packet=? AND outgoing=1",
-                                 (request_id,)).fetchone()
+                row = db.execute("SELECT id, conv, status FROM messages WHERE packet=? AND outgoing=1 AND writer IN ('',?) ORDER BY id DESC",
+                                 (request_id, f"!{interface.myInfo.my_node_num:08x}")).fetchone()
                 if not row:
                     return
                 sender = packet.get("fromId") or f"!{packet['from']:08x}"

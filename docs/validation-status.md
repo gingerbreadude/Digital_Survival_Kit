@@ -72,7 +72,7 @@ Renaming a radio from the management page was checked with a simulated radio onl
 
 Two radios on one unpowered USB hub did not work reliably on the builder's kit. Use a powered hub, or connect one of them over Wi-Fi.
 
-## Remote radio settings, clock, audit log, and recovery — 2027-01-01
+## Remote radio settings, clock, audit log, and recovery — 2027-01-02
 
 **On the builder's kit, with real hardware:** changing the location interval of a second Heltec V4 over LoRa, the live LoRa waterfall with an RTL-SDR, the clock page, and time for other devices over NTP.
 
@@ -81,6 +81,10 @@ Two radios on one unpowered USB hub did not work reliably on the builder's kit. 
 - restores and backups that are cut off, damaged notes about a restore, going back to the data from before, services that do not start again, and services that were off and must stay off
 - missing, damaged, and replaced parts of the offline installer
 - equal packet numbers from two radios, several people who search Wikipedia at once, and important messages across a restart, a lost confirmation, a missing radio, a full queue, and a clock that jumps
+- going back to the data from before, cut off at every step; a service that stops some time after a restore; damaged databases in a backup; damaged, empty, and cut-short lists of checksums; a drive that goes away during a full backup, or is replaced by another one
+- a check of the offline installer that is cut off
+- up to three linked kits with equal packet numbers, equal words from different people, unknown senders, a replaced radio, a long absence, and a kit with the version before this one
+- the search in Kit Administration, with 167 checks of what it finds and in which order
 - who can open the audit log, what it never records, its filters and limits, and its spreadsheet file
 - files from people without an admin account: who may send them, which kinds, how large, and the check by an admin
 - every administration address with every kind of account

@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from kit_bot import split
 
+NUMBERED = 1 << 56             # Marks the numbers that the kit works out for MeshCore messages
 BANDS, WIDTHS = ((410, 525), (863, 870), (902, 928)), (62.5, 125, 250, 500)           # MHz and kHz MeshCore can be set to
 log = logging.getLogger("kit-mesh.core")
 TAG = " (MeshCore)"            # Ends the name of every MeshCore channel. Meshtastic names are too short to end like this
@@ -35,6 +36,7 @@ class Core:
         self.clear()
         self.on_text = lambda conv, name, text: None          # The bridge listens here
         self.on_place = lambda node, name, lat, lon: None
+        self.on_heard = lambda conv, stamp, text, detail: False      # The SDR listener: True if its copy is already shown
 
     def clear(self):
         self.info, self.slots, self.people, self.heard, self.acks, self.late, self.fresh = {}, [], {}, {}, {}, True, set()
@@ -254,12 +256,21 @@ class Core:
         if direct:
             detail.append("encrypted")
         late = self.late
-        await asyncio.get_running_loop().run_in_executor(None, self.keep, conv, node, name, body, " · ".join(detail), signal, direct, late)
+        await asyncio.get_running_loop().run_in_executor(None, self.keep, conv, node, name, body, " · ".join(detail), signal, direct, late,
+                                                           None if direct else (payload.get("sender_timestamp", 0), payload["text"]))
 
-    def keep(self, conv, node, name, body, detail, signal, direct, late):
-        self.store(conv, False, node, name, body, None, "received", detail)
-        self.radio.alerts.message(conv, name, body)
-        self.radio.push.message(conv, name, body)
+    @staticmethod
+    def number(conv, stamp, text):
+        """MeshCore messages have no number of their own. The time and the text that the sender's radio wrote make one that every kit finds.
+        Too large to be a Meshtastic packet number, so the two never mix."""
+        return int.from_bytes(sha256(f"{conv}\n{stamp}\n".encode() + text.strip("\0 \n").encode()).digest()[:7], "big") | NUMBERED
+
+    def keep(self, conv, node, name, body, detail, signal, direct, late, heard=None):
+        if not heard or not self.on_heard(conv, *heard, detail):
+            if not self.store(conv, False, node, name, body, self.number(conv, *heard) if heard and heard[0] else None, "received", detail):
+                return                                               # The radio handed it over twice
+            self.radio.alerts.message(conv, name, body)
+            self.radio.push.message(conv, name, body)
         if late or not self.is_home():
             return
         if not self.radio.bot.offer(conv, node, body, signal, direct) and not direct:

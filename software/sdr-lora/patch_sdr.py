@@ -206,10 +206,10 @@ MESH = {
     "kit-mesh.py": [
         ("from kit_push import Push, tls\n", "from kit_push import Push, tls\nfrom kit_sdr import Listener\nfrom kit_relay import Relay\n"),
         ('''        if packet and not outgoing and db.execute(
-                "SELECT 1 FROM messages WHERE packet=? AND node=? AND outgoing=0", (packet, node)).fetchone():
+                "SELECT 1 FROM messages WHERE packet=? AND node=? AND body=? AND outgoing=0", (packet, node, body)).fetchone():
             return False
 ''', '''        known = packet and not outgoing and db.execute(
-                "SELECT id, status FROM messages WHERE packet=? AND node=? AND outgoing=0", (packet, node)).fetchone()
+                "SELECT id, status FROM messages WHERE packet=? AND node=? AND body=? AND outgoing=0", (packet, node, body)).fetchone()
         if known and known["status"] == "sdr" != status:       # The kit's own radio now has it too
             db.execute("UPDATE messages SET status=?, detail=?, name=? WHERE id=?", (status, detail, name, known["id"]))
             return known["id"]
@@ -256,26 +256,6 @@ apps = Apps(STATE, setting, set_setting)
         ('''<script src="/mesh/static/radios.js"></script>''', '''<script src="/mesh/static/listen.js"></script><script src="/mesh/static/radios.js"></script>'''),
         ('''@app.post("/manager/mesh/bridge")
 ''', ROUTE + '''@app.post("/manager/mesh/bridge")
-'''),
-    ],
-    "kit_core.py": [
-        ('''        self.on_place = lambda node, name, lat, lon: None
-''', '''        self.on_place = lambda node, name, lat, lon: None
-        self.on_heard = lambda conv, stamp, text, detail: False      # The SDR listener: True if its copy is already shown
-'''),
-        ('''" · ".join(detail), signal, direct, late)
-''', '''" · ".join(detail), signal, direct, late,
-                                                           None if direct else (payload.get("sender_timestamp", 0), payload["text"]))
-'''),
-        ('''    def keep(self, conv, node, name, body, detail, signal, direct, late):
-        self.store(conv, False, node, name, body, None, "received", detail)
-        self.radio.alerts.message(conv, name, body)
-        self.radio.push.message(conv, name, body)
-''', '''    def keep(self, conv, node, name, body, detail, signal, direct, late, heard=None):
-        if not heard or not self.on_heard(conv, *heard, detail):
-            self.store(conv, False, node, name, body, None, "received", detail)
-            self.radio.alerts.message(conv, name, body)
-            self.radio.push.message(conv, name, body)
 '''),
     ],
     "kit_track.py": [

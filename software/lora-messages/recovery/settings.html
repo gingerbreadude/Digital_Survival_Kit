@@ -8,7 +8,7 @@
 <li>Type this, with the name of your file, and press Enter:<pre>sudo kit-care restore survival-kit-critical-….tar.zst.gpg</pre></li>
 <li>Type <code>yes</code>, then the backup’s password.</li></ol>
 <p>This puts back messages, channels, codes, sign-ins, TV channels, phone alerts and the message board. It takes about a minute. What was there before is kept in <code>/var/backups</code>, and it returns by itself if a service does not start or the kit loses power in between. After a power cut, <strong>Backup, updates &amp; power</strong> says what happened. The administration password and the networks stay as they are.</p>
-<p>To go back to what was there before the restore, use the folder that the restore named:<pre>sudo kit-care undo /var/backups/kit-before-restore-…</pre></p>
+<p>If it says that the backup is damaged, nothing was changed. Use another backup. If it says that something was not put back, install the kit’s tools first and restore again.</p><p>To go back to what was there before the restore, use the folder that the restore named:<pre>sudo kit-care undo /var/backups/kit-before-restore-…</pre></p>
 <p>If a warning about a restore stays on <strong>Backup, updates &amp; power</strong>, follow its steps. It goes away only when you select <strong>I have dealt with this</strong>.</p>
 <h2>The Raspberry Pi or its drive is new</h2>
 <ol><li>You also need the <strong>offline installer</strong>. Make one on any working kit, under Backup, updates &amp; power.</li>

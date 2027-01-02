@@ -25,7 +25,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import kit_add
-from kit_core import TAG
+from kit_core import NUMBERED, TAG
 from kit_network import HOTSPOT, HOTSPOTS
 from kit_track import SAME, kit_fix, metres
 
@@ -35,6 +35,8 @@ BIND = os.environ.get("KIT_PEERS_BIND", "0.0.0.0")
 VIDEOS = Path(os.environ.get("KIT_VIDEO_MEDIA", "/srv/kit-videos"))
 LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 HELLO, TURN = b"KITLINK1", (10, 60)            # Seconds between visits to a kit that answers, and to one that does not
+NOBODY = ("", "kit")                           # Stands for a radio that a kit does not know
+NEAR = 120                                     # Seconds between two kits that hear the same message
 CHUNK, MOST = 1 << 20, 4 << 20
 DAY = 86400
 log = logging.getLogger("kit-mesh.kits")
@@ -157,7 +159,7 @@ class Peers:
             db.execute("CREATE INDEX IF NOT EXISTS by_message ON kit_items(message)")
             if "sender" not in [c["name"] for c in db.execute("PRAGMA table_info(kit_items)")]:
                 db.execute("ALTER TABLE kit_items ADD COLUMN sender TEXT NOT NULL DEFAULT ''")      # The MeshCore radio that another kit sent it with
-        self.saved = {"code": "", "id": secrets.token_hex(6), "name": "", "store": secrets.token_hex(6), "share": [], "bases": {}, "places": True, "files": True, "self": False, "nodes": False, "peers": {}, "addresses": [], "node": "",
+        self.saved = {"code": "", "id": secrets.token_hex(6), "name": "", "store": secrets.token_hex(6), "own": [], "share": [], "bases": {}, "places": True, "files": True, "self": False, "nodes": False, "peers": {}, "addresses": [], "node": "",
                       **json.loads(setting("kits", "{}"))}
 
     def save(self):
@@ -183,6 +185,7 @@ class Peers:
     def learn(self):
         """Remembers a fingerprint of each channel's key, so channels stay shared while a radio is away."""
         bases = {}
+        self.own()
         with self.radio.lock:
             node = self.radio.iface and self.radio.iface.localNode
             for channel in self.radio.channels() if node else []:
@@ -193,6 +196,15 @@ class Peers:
             with self.lock:
                 self.saved["bases"].update(bases)
                 self.save()
+
+    def own(self):
+        """The Meshtastic radios that were this kit's own."""
+        mine = f"!{self.radio.iface.myInfo.my_node_num:08x}" if self.radio.iface and self.radio.iface.myInfo else ""
+        if mine and mine not in self.saved["own"]:
+            with self.lock:
+                self.saved["own"] = [*self.saved["own"], mine][-20:]
+                self.save()
+        return self.saved["own"]
 
     def shared(self):
         """{name between kits: conversation here}"""
@@ -213,20 +225,28 @@ class Peers:
     def news(self, after, wanted):
         """Messages after this number, on the channels both kits share."""
         shared = {conv: mark for mark, conv in self.shared().items() if mark in wanted}
-        mine = f"!{self.radio.iface.myInfo.my_node_num:08x}" if self.radio.iface and self.radio.iface.myInfo else ""
+        own = self.own()
         with closing(self.connect()) as db, db:
             top = db.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0
             rows = db.execute(f"SELECT m.*, k.uid, COALESCE(k.sender,'') AS sender FROM messages m LEFT JOIN kit_items k ON k.message = m.id WHERE m.id > ? AND m.at > ? AND m.status != 'failed' AND m.conv IN ({','.join('?' * len(shared))}) ORDER BY m.id LIMIT 101",
                               (after, time.time() - 7 * DAY, *shared)).fetchall()
             items = []
             for row in rows[:100]:
-                node = row["node"] if not row["outgoing"] else mine if row["packet"] else "kit:" + self.saved["id"]
-                uid = row["uid"] or (f"{node}/{row['packet']}" if row["packet"] and node else f"{self.saved['id']}/{self.saved['store']}/{row['id']}")
+                number = row["packet"] if (row["packet"] or 0) >= NUMBERED else None
+                node = row["node"] if not row["outgoing"] else row["writer"] or (own[0] if row["packet"] and len(own) == 1 else "kit:" + self.saved["id"])
+                uid = row["uid"] or (f"core/{number}" if number else f"{node}/{row['packet']}" if row["packet"] and node not in NOBODY else f"{self.saved['id']}/{self.saved['store']}/{row['id']}")
                 if not row["uid"]:
                     db.execute("INSERT OR IGNORE INTO kit_items VALUES(?,?,?)", (uid, row["id"], ""))
-                items.append({"uid": uid, "channel": shared[row["conv"]], "node": node, "name": self.name() if row["outgoing"] else row["name"], "body": row["body"], "at": row["at"], "packet": row["packet"], "sender": self.sender(row)})
+                items.append({"uid": uid, "channel": shared[row["conv"]], "node": node, "name": self.name() if row["outgoing"] else row["name"], "body": row["body"], "at": row["at"], "packet": None if number else row["packet"], "number": number, "sender": self.sender(row)})
         more = len(rows) > 100
         return items, rows[99]["id"] if more else top, more
+
+    def place_mark(self, number):
+        """Goes with the number of the last message another kit has. When a backup was put back here, the number belongs to another message. The mark then
+        differs, and the other kit gets everything of the last days again. It skips what it has. Older versions only keep it and send it back."""
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT conv, node, body FROM messages WHERE id=?", (number,)).fetchone()
+        return self.saved["store"][:12] + hashlib.sha256(json.dumps(tuple(row) if row else number).encode()).hexdigest()[:8]
 
     def places(self, wanted):
         if not self.saved["places"]:
@@ -299,11 +319,11 @@ class Peers:
         what = asked.get("what")
         if what == "news":
             wanted = [m for m in asked.get("channels", []) if isinstance(m, str)][:60]
-            after = asked["after"] if asked.get("store") == self.saved["store"] and type(asked.get("after")) is int else 0
+            after = asked["after"] if type(asked.get("after")) is int and self.place_mark(asked["after"]) == asked.get("store") else 0
             items, cursor, more = self.news(after, wanted)
             places = self.places(wanted)
             mark = hashlib.sha256(json.dumps(places).encode()).hexdigest()[:16]
-            return {"id": self.saved["id"], "name": self.name(), "now": time.time(), "store": self.saved["store"], "after": cursor, "more": more, "items": items, "places": None if mark == asked.get("mark") else places, "mark": mark,
+            return {"id": self.saved["id"], "name": self.name(), "now": time.time(), "store": self.place_mark(cursor), "after": cursor, "more": more, "items": items, "places": None if mark == asked.get("mark") else places, "mark": mark,
                     "serves": self.serves(visitor), "files": self.saved["files"], "both": len(set(wanted) & set(self.shared())) - 1}
         if what == "files" and self.saved["files"]:
             return {"files": [{k: v for k, v in row.items() if k != "path"} for row in self.files().values()][:3000]}
@@ -396,7 +416,7 @@ class Peers:
                         self.heard.pop(address, None)
                     return
                 old = self.saved["peers"].get(key, {})
-                if old and old.get("address") != address and old.get("store") == answer["store"] and peer.get("id") != key:
+                if old and old.get("address") != address and str(old.get("store"))[:12] == str(answer["store"])[:12] and peer.get("id") != key:
                     peer = {**old, "address": address}                   # The same kit at a new address: go on where it stopped
                     with self.lock:
                         self.saved["peers"][key] = peer
@@ -427,21 +447,32 @@ class Peers:
     def take(self, answer):
         """Stores what is new. Clocks can differ, so times are moved to this kit's clock."""
         shared, now = self.shared(), time.time()
+        self.own()
         shift = now - float(answer["now"])
         shift = shift if abs(shift) > 60 else 0
         fresh, by = [], words(answer.get("name"), 30) or "another kit"
         with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")                        # Two kits may bring the same message at the same time
             for item in answer.get("items", [])[:100]:
                 conv, uid, body = shared.get(item.get("channel")), str(item.get("uid"))[:120], str(item.get("body"))[:1000]
-                if not conv or not body or db.execute("SELECT 1 FROM kit_items WHERE uid=?", (uid,)).fetchone():
+                if not conv or not body:
+                    continue
+                had = db.execute("SELECT m.body FROM kit_items k LEFT JOIN messages m ON m.id=k.message WHERE k.uid=?", (uid,)).fetchone()
+                again = had and had["body"] not in (None, body)      # The number was used before, for other words: this is a new message
+                if again:
+                    uid = f"{uid[:100]}#{hashlib.sha256(body.encode()).hexdigest()[:12]}"
+                    had = db.execute("SELECT 1 FROM kit_items WHERE uid=?", (uid,)).fetchone()
+                if had:
                     continue
                 at, node, name = min(float(item["at"]) + shift, now), words(item.get("node"), 40), words(item.get("name"), 40) or "Unknown"
-                packet = item["packet"] if type(item.get("packet")) is int else None
+                packet = next((n for n in (item.get("number"), item.get("packet")) if type(n) is int and 0 < n < 2 * NUMBERED), None)
                 sender = words(item.get("sender"), 40) or (name if node.startswith("core:") and name != "Unknown" else "")
                 if conv == KITS:
                     same = None
+                elif packet and packet >= NUMBERED:             # MeshCore. The number comes from the sender's name, time and words
+                    same = db.execute("SELECT id FROM messages WHERE packet=? AND conv=? AND body=?", (packet, conv, body)).fetchone() or self.heard_too(db, conv, body, at, sender, uid, True)
                 elif packet:                                    # This kit's own radio may have heard or sent it
-                    same = self.same_packet(db, conv, packet, node, body)
+                    same = self.same_packet(db, conv, packet, node, name, body)
                 else:
                     same = self.heard_too(db, conv, body, at, sender, uid)
                 if same:
@@ -464,24 +495,29 @@ class Peers:
         for item in fresh[-5:]:
             self.on_message(*item)
 
-    def same_packet(self, db, conv, packet, node, body):
-        """The same message by its packet number. Every radio counts its own packets, so two radios can use the same number: the one that wrote it must match too.
-        Where a kit does not know the radio, the text decides."""
-        mine = self.radio.summary()["id"]
-        for row in db.execute("SELECT id, outgoing, node, body FROM messages WHERE packet=? AND conv=?", (packet, conv)):
-            wrote = mine if row["outgoing"] else row["node"]
-            if wrote and node and wrote == node or row["body"] == body and (row["outgoing"] or not node or node == "kit" or wrote in ("", "kit")):
+    def same_packet(self, db, conv, packet, node, name, body):
+        """The same message by its packet number. Every radio counts its own packets, so two radios can use the same number, and one radio can use it again.
+        So the text must match, and the radio that wrote it. Without that radio's ID on both sides, its name must match. When in doubt, both stay."""
+        for row in db.execute("SELECT id, outgoing, node, name, body, writer FROM messages WHERE packet=? AND conv=? ORDER BY id DESC", (packet, conv)):
+            wrote = row["node"] if not row["outgoing"] else row["writer"] or (node if node in self.saved["own"] else "")
+            if row["body"] != body:
+                continue
+            if wrote not in NOBODY and node not in NOBODY:
+                if wrote == node:
+                    return row
+            elif not row["outgoing"] and name == row["name"] != "Unknown":
                 return row
         return None
 
-    def heard_too(self, db, conv, body, at, sender, uid):
-        """The same message, when this kit received it itself. Several people may well write the same word, such as "Safe", so the sender must match,
-        and two messages from one kit are never the same one. When in doubt, both stay: a double is better than a missing person."""
+    def heard_too(self, db, conv, body, at, sender, uid, plain=False):
+        """The same MeshCore message, when this kit received it itself and one side has no number for it. Several people may well write the same word,
+        such as "Safe", so the sender must match, and two messages from one kit are never the same one. When in doubt, both stay: a double is better
+        than a missing person. plain: only messages without a number."""
         if not sender:
             return None
-        rows = db.execute("SELECT m.*, COALESCE((SELECT MAX(sender) FROM kit_items WHERE message=m.id),'') AS sender FROM messages m WHERE conv=? AND body=? AND ABS(at-?)<600 ORDER BY ABS(at-?)", (conv, body, at, at)).fetchall()
+        rows = db.execute("SELECT m.*, COALESCE((SELECT MAX(sender) FROM kit_items WHERE message=m.id),'') AS sender FROM messages m WHERE conv=? AND body=? AND ABS(at-?)<? ORDER BY ABS(at-?)", (conv, body, at, NEAR, at)).fetchall()
         source = uid.rpartition("/")[0] + "/"
-        return next((r for r in rows if self.sender(r) == sender and not any(k["uid"].startswith(source) for k in db.execute("SELECT uid FROM kit_items WHERE message=?", (r["id"],)))), None)
+        return next((r for r in rows if self.sender(r) == sender and not (plain and r["packet"]) and not any(k["uid"].startswith(source) for k in db.execute("SELECT uid FROM kit_items WHERE message=?", (r["id"],)))), None)
 
     def place(self, node, name, conv, lat, lon, alt, bits, at):
         """Like the tracker's own, but this does not count as a radio that this kit heard."""

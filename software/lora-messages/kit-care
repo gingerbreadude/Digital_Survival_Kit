@@ -593,7 +593,10 @@ def restore(file):
         if "board.sqlite3" in wanted:
             (stage / "var/lib/kit-board").mkdir(parents=True, exist_ok=True)
             shutil.move(stage / "board.sqlite3", stage / "var/lib/kit-board/board.sqlite3")
+        if hurt := [str(p.relative_to(stage / "var/lib")) for p in sorted((stage / "var/lib").rglob("*.sqlite3")) if p.stat().st_size and not sound(p)]:
+            raise Stop(f"The backup is damaged: {', '.join(hurt)} cannot be read. Nothing was changed. Use another backup.")
         names = [n for n in BACK if (stage / "var/lib" / n).is_dir() and (ROOT / "var/lib" / n).is_dir()]
+        absent = [n for n in BACK if (stage / "var/lib" / n).is_dir() and n not in names]
         for name in names:                                      # A rebuilt kit may number its users differently
             about = (ROOT / "var/lib" / name).stat()
             for here, _, files in os.walk(stage / "var/lib" / name):
@@ -629,6 +632,8 @@ def restore(file):
         save(last_restore={"at": time.time(), "wrong": wrong})
         tell("A backup was restored in the terminal", ", ".join(wrong))
         print(f"Restored: {', '.join([*names, *more])}. What was there before is in {old}")
+        if absent:
+            print(f"Not put back, because this kit does not have {'it' if len(absent) == 1 else 'them'}: {', '.join(absent)}. Install the kit's tools first, then restore again.")
         if wrong:
             raise Stop(f"Everything from the backup is in place, but {', '.join(wrong)}. Restart the kit. If that does not help, open the admin guide.")
     finally:
@@ -1103,13 +1108,19 @@ def bring_back(folder):
     there = Path(folder).resolve(strict=True)
     there = there if (there / "SHA256SUMS").is_file() else there / KEPT
     try:
-        sums = [line.split("  ", 1) for line in (there / "SHA256SUMS").read_text().splitlines()]
+        lines = (there / "SHA256SUMS").read_text(errors="replace").splitlines()
     except OSError:
         raise Stop("There are no maps, videos or archives in that folder.") from None
+    sums = [[m[1], m[2]] for line in lines if (m := re.fullmatch(r"([0-9a-f]{64})  (.+)", line))]
     tops = [t for t, _ in CONTENT]
     if any(".." in Path(n).parts or not n.startswith(tuple(t + "/" for t in tops)) and not re.match(r"home/[\w.-]+/sdr-interface/recordings/", n) for _, n in sums):
         raise Stop("That folder is not a full backup of a kit.")
     late = cut_off(there)                                       # Then the last complete versions of changed files are aside
+    named = {n for _, n in sums}
+    extra = [] if late else [n for p in there.rglob("*") if p.is_file() and not p.name.startswith(".") and (n := p.relative_to(there).as_posix()) not in named and n.startswith((*(t + "/" for t in tops), "home/"))]
+    lost = max(len(extra), len(lines) - len(sums))              # A list that was cut short looks complete. The files that it does not name show it
+    if lost and not sums:
+        raise Stop("The backup's list of checksums is damaged, so the kit cannot tell which files are good. Nothing was changed. Make a new full backup, or use another one.")
     held = {n: next((p for p in ([there / EARLIER / n] if late else []) + [there / n] if p.is_file()), None) for _, n in sums}
     need = sum(p.stat().st_size for n, p in held.items() if p and (not (ROOT / n).exists() or (ROOT / n).stat().st_size != p.stat().st_size))
     enough(ROOT, need + (1 << 30))
@@ -1151,7 +1162,7 @@ def bring_back(folder):
     finally:
         start(services)
     wrong = well(before)
-    trouble = (["These files are damaged in the backup and were left out: " + ", ".join(bad) + "."] if bad else []) + ([f"After copying, {', '.join(wrong)}. Restart the kit."] if wrong else [])
+    trouble = ([f"The backup's list of checksums is damaged. {lost} file{'' if lost == 1 else 's'} could not be checked and {'was' if lost == 1 else 'were'} left out."] if lost else []) + (["These files are damaged in the backup and were left out: " + ", ".join(bad) + "."] if bad else []) + ([f"After copying, {', '.join(wrong)}. Restart the kit."] if wrong else [])
     if trouble:
         raise Stop(" ".join(trouble))
     print(f"Copied and checked: {len(sums)} files.")
