@@ -1,5 +1,13 @@
 # Changelog
 
+## Radio sound fix — 2027-01-02
+
+Messages add-on 2027.01.02.4:
+
+- **Choppy sound on narrow channels is fixed.** NOAA weather, aircraft, marine, and repeater channels had short silences put into the sound, about one every ¾ of a second. Broadcast FM was not affected.
+- **Weather alerts are read again.** The same silences reached the alert decoder, so it missed most alerts. If you installed the radio page of 2027-01-01, update it. Turn the receiver off first, because the installer leaves a radio page that is in use alone.
+- The search box on the audit log page matches the rest of the page.
+
 ## New screenshots and corrected descriptions — 2027-01-02
 
 - Screenshots of the current homepage, messages, and administration pages, and new ones of the map, radio, clock, backup, and audit log pages. Phone views and the Night red theme are there too. They show made-up data.
