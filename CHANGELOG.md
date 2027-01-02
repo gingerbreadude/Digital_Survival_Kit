@@ -2,7 +2,7 @@
 
 ## New screenshots and corrected descriptions — 2027-01-02
 
-- Screenshots of the current homepage, messages, and administration pages, and new ones of the map, radio, clock, backup, and audit log pages. They show made-up data.
+- Screenshots of the current homepage, messages, and administration pages, and new ones of the map, radio, clock, backup, and audit log pages. Phone views and the Night red theme are there too. They show made-up data.
 - The Messages add-on's page named an old bot command. The bot lists its commands when you send `?`.
 - The main page now mentions remote radio settings, the audit log, and linked kits.
 

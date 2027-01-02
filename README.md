@@ -74,6 +74,13 @@ With the Messages add-on (made-up people, radios, places, and signals):
 | ![Backup page with the kinds of backup and the last dates](photos/screenshots/backup-and-recovery.jpg) | ![Audit log with filters, counts, and a daily chart](photos/screenshots/audit-log.jpg) |
 | Settings, a full backup, an offline installer, or a clone. | Who changed what, and who signed in. |
 
+On a phone and at night:
+
+| Homepage | Messages | Map | Night red theme |
+| --- | --- | --- | --- |
+| ![Homepage on a phone](photos/screenshots/phone-homepage.jpg) | ![Messages on a phone](photos/screenshots/phone-messages.jpg) | ![Map with four radios on a phone](photos/screenshots/phone-map.jpg) | ![Full-screen clock in red on black](photos/screenshots/night-red-clock.jpg) |
+| The same pages, in any phone's browser. | Read and answer over LoRa. | See who shares their location. | Easier on your eyes in the dark. |
+
 Saved-file playback has been tested; online YouTube downloading has not been validated for this release. See [validation status](docs/validation-status.md) for the test scope and limitations.
 
 ## Getting started

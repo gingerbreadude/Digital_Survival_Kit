@@ -19,6 +19,10 @@ The JPEGs included in this repository are metadata-clean copies; original files 
 | [clock-and-timers.jpg](screenshots/clock-and-timers.jpg) | README features | Clock page from the Messages add-on, with simulated GPS time. |
 | [backup-and-recovery.jpg](screenshots/backup-and-recovery.jpg) | README features | Backup page with made-up dates and sizes. |
 | [audit-log.jpg](screenshots/audit-log.jpg) | README features | Audit log with made-up people and entries. |
+| [phone-homepage.jpg](screenshots/phone-homepage.jpg) | README features | Homepage at the size of a phone. |
+| [phone-messages.jpg](screenshots/phone-messages.jpg) | README features | Messages page at the size of a phone, with made-up radios and messages. |
+| [phone-map.jpg](screenshots/phone-map.jpg) | README features | Map page at the size of a phone, with made-up radios and a made-up kit position. Map data © OpenStreetMap contributors. |
+| [night-red-clock.jpg](screenshots/night-red-clock.jpg) | README features | Full-screen clock in the Night red theme, with simulated GPS time. |
 | [kit-administration.jpg](screenshots/kit-administration.jpg) | README features | Kit Administration with the Messages add-on, on a test copy with a made-up radio and simulated GPS. |
 | [clock-and-time-sources.jpg](screenshots/clock-and-time-sources.jpg) | GNSS and time | Clock interface of the base software, displaying GNSS/PPS source status at capture time; the screenshot does not measure clock accuracy. |
 
