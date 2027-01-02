@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Upload to the kit</title><link rel="stylesheet" href="/maps/maps-polished.css"><link rel="stylesheet" href="/home-button.css"><link rel="stylesheet" href="/bar/nav.css"></head><body><main class="shell admin-page">
+<header class="hero"><div><p class="eyebrow"><a href="/" class="kit-home-button">Kit Home</a> / <a href="/manager/">ADMINISTRATION</a></p><h1>Upload to the kit</h1><p class="intro">Add your own videos, maps, library archives, and files. No internet needed.</p></div></header>
+<p id="add-note" class="panel" role="status" hidden></p>
+<section class="panel"><h2>Choose files</h2><p class="muted">Everyone on the kit can see what you add. On the kit’s own screen, you can also pick files from a USB drive.</p>
+<p><input id="add-pick" type="file" multiple aria-label="Files to upload"></p>
+<ul id="add-chosen" class="care-list"></ul>
+<div class="join-tools"><button id="add-go" class="primary" hidden>Upload</button><button id="add-clear" hidden>Clear</button></div>
+<details><summary>What the kit accepts</summary><dl id="add-kinds"></dl><p class="muted">The kit keeps videos that every browser can play as they are. It converts the others, which can take as long as the video itself.</p></details></section>
+<section class="panel" id="held" hidden><h2>Waiting for you</h2><p class="muted">Sent in by people without an admin account. Nobody else can see these files yet.</p><ul id="held-list" class="care-list"></ul></section>
+<section class="panel"><h2>Uploads</h2><p id="add-free" class="muted">Loading…</p><ul id="add-jobs" class="care-list"></ul></section>
+<section class="panel"><h2>Already on the kit</h2><div id="add-have"></div><p class="muted">Videos are removed on <a href="/manager/videos/">Manage Video Library</a>.</p></section>
+<section class="panel" id="share" hidden><h2>Let others add files</h2><p>People can send in documents, pictures, and sound on the <a href="/files/">Files page</a>. Web pages, programs, archives, videos and maps stay for admins.</p>
+<form id="share-form"><p><label>Who can send in files <select id="share-who"><option value="off">Only admins</option><option value="accounts">People with an account</option><option value="everyone">Everyone on the kit</option></select></label></p>
+<p><label><input type="checkbox" id="share-check"> An admin looks at each file before others can see it</label></p>
+<p><label>Largest file <select id="share-most"></select></label> <label>Space for all of them <select id="share-room"></select></label></p><p id="share-used" class="muted"></p><button class="primary">Save</button></form></section>
+</main><script src="/manager/add/add.js"></script></body></html>

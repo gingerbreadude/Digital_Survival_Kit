@@ -1,0 +1,543 @@
+#!/usr/bin/python3 -I
+"""The kit's fan, its battery monitor, and the pins that these and the GPS receiver are wired to. Runs as root.
+
+  sudo kit-pins             the pins in use, and what the fan does
+  sudo kit-pins undo-gps    put the GPS pins back as they were before the first change (then restart the kit)
+Kit Administration asks for changes through a request file, which is checked again here."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+ROOT = Path(os.environ.get("KIT_PINS_ROOT", "/"))
+REQUEST = Path(os.environ.get("KIT_PINS_REQUEST", "/run/kit-mesh/pins-request.json"))
+PATHS = {"PATH": os.environ.get("KIT_PINS_PATH", "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"), "LC_ALL": "C.UTF-8"}
+SAVED, HOME, RUN = ROOT / "etc/kit-mesh/pins.json", ROOT / "var/lib/kit-pins", ROOT / "run/kit-pins"
+VIEW, STATUS, TEST, BOOT = HOME / "view.json", RUN / "fan.json", RUN / "test", RUN / "boot.json"
+HEAT = ROOT / "sys/class/thermal/thermal_zone0/temp"
+CONFIG, GPSD, RULE, CHRONY = ROOT / "boot/firmware/config.txt", ROOT / "etc/default/gpsd", ROOT / "etc/udev/rules.d/72-kit-gps-pps.rules", ROOT / "etc/chrony/conf.d/kit-gnss.conf"
+OLD = ROOT / "usr/local/bin/pi-fan-control.sh"                 # The fan script that this replaces
+FAN = {"use": False, "pin": 17, "mode": "auto", "on": 60, "off": 50, "low": False}      # low: the fan runs while the pin is low
+HOT = 75                                                        # From here the fan runs, whatever was chosen
+HEADER = {2: 3, 3: 5, 4: 7, 5: 29, 6: 31, 7: 26, 8: 24, 9: 21, 10: 19, 11: 23, 12: 32, 13: 33, 14: 8, 15: 10, 16: 36, 17: 11, 18: 12, 19: 35, 20: 38, 21: 40, 22: 15, 23: 16, 24: 18, 25: 22, 26: 37, 27: 13}
+SERIAL = {0: (14, 15), 2: (4, 5), 3: (8, 9), 4: (12, 13)}       # Raspberry Pi 5: the Pi sends on the first pin and listens on the second
+
+# An INA226 or INA219 module on I2C. GPIO 0 and 1 are left out: the Pi reads add-on boards there. {data-clock: bus}
+PAIRS = {"2-3": 1, "10-11": 1, "8-9": 0, "4-5": 2, "12-13": 2, "6-7": 3, "22-23": 3, "14-15": 3}
+BATTERY = {"use": False, "pair": "2-3", "address": 64, "shunt": 2.0, "capacity": 20.0, "full": 14.2, "empty": 11.0, "low": 20, "reverse": False, "saver": False}
+LIMITS = {"address": (64, 79), "shunt": (.05, 200), "capacity": (.5, 2000), "full": (3, 36), "empty": (2, 35), "low": (0, 80)}
+METER, CHARGE, FULL = RUN / "battery.json", HOME / "charge.json", RUN / "battery-full"
+NOTE = "# Battery monitor, set on the Fan, battery & pins page\n"
+
+
+class Stop(Exception):
+    pass
+
+
+def run(*words):
+    return subprocess.run(words, capture_output=True, text=True, env=PATHS, timeout=60)
+
+
+def put(path, text):
+    """Replaces a file in one step, so a power cut leaves the old one or the new one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    draft = path.with_name(path.name + ".kit-new")
+    with open(draft, "w") as stream:
+        stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
+    draft.chmod(0o644)
+    draft.replace(path)
+
+
+def read(path, other=None):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return other
+
+
+def fan_choice(wanted, base=FAN):
+    """A checked copy. Raises Stop with a reason that can be shown."""
+    new = {**base, **{k: v for k, v in (wanted if isinstance(wanted, dict) else {}).items() if k in FAN}}
+    if any(type(new[k]) is not type(v) for k, v in FAN.items()) or new["mode"] not in ("auto", "on", "off") or new["pin"] not in HEADER:
+        raise Stop("That choice is not valid.")
+    if not (45 <= new["on"] <= 70 and 35 <= new["off"] <= new["on"] - 3):
+        raise Stop("Turn the fan on between 45 and 70 °C, and off at least 3 °C lower, but not below 35 °C.")
+    return new
+
+
+def battery_choice(wanted, base=BATTERY):
+    new = {**base, **{k: v for k, v in (wanted if isinstance(wanted, dict) else {}).items() if k in BATTERY}}
+    for key, usual in BATTERY.items():
+        if type(usual) is float and type(new[key]) is int:
+            new[key] = float(new[key])
+        if type(new[key]) is not type(usual) or key in LIMITS and not LIMITS[key][0] <= new[key] <= LIMITS[key][1]:
+            raise Stop("That choice is not valid.")
+    if new["pair"] not in PAIRS or new["empty"] >= new["full"]:
+        raise Stop("The full voltage must be higher than the empty one." if new["pair"] in PAIRS else "That choice is not valid.")
+    return new
+
+
+def saved_battery():
+    try:
+        return battery_choice((read(SAVED, {}) or {}).get("battery"))
+    except (Stop, AttributeError):
+        return dict(BATTERY)
+
+
+def both(pair):
+    return tuple(map(int, pair.split("-")))
+
+
+def wired():
+    """The I2C pins that the start-up settings give to the battery monitor, or None."""
+    try:
+        config = CONFIG.read_text()
+    except OSError:
+        return None
+    line = re.search(rf"^{re.escape(NOTE)}dtoverlay=i2c(\d)-pi5,pins_(\d+)_(\d+)$", config, re.M)
+    return f"{line[2]}-{line[3]}" if line else "2-3" if saved_battery()["use"] and standard(config) else None
+
+
+def standard(config):
+    return bool(re.search(r"^dtparam=i2c_arm=on\s*$", config, re.M))      # I2C on 2 and 3 was already on, set up by someone else
+
+
+def saved():
+    try:
+        return fan_choice(read(SAVED, {}).get("fan"))
+    except (Stop, AttributeError):
+        return dict(FAN)
+
+
+# Pins ------------------------------------------------------------------------------------------------------
+def pins():
+    """{pin: what it does now}, from the Pi itself. Empty where that cannot be read."""
+    chips = re.split(r"^(?=gpiochip)", run("gpioinfo").stdout, flags=re.M) if have("gpioinfo") else []
+    header = next((c for c in chips if re.search(r'line +17:\s+"GPIO17"', c)), "")
+    held = {int(n) for n in re.findall(r"line +(\d+):.*(?:consumer=|\[used\])", header)}
+    found = {}
+    for number, kind in re.findall(r"^ *(\d+): +(\w+)", run("pinctrl", "get").stdout if have("pinctrl") else "", re.M):
+        if int(number) in HEADER:
+            found[int(number)] = "held" if int(number) in held else kind
+    return found
+
+
+def have(name):
+    return any(os.access(os.path.join(p, name), os.X_OK) for p in PATHS["PATH"].split(":"))
+
+
+def drive(fan, on):
+    run("pinctrl", "set", str(fan["pin"]), "op", "dl" if on == fan["low"] else "dh")
+
+
+def let_go(pin):
+    run("pinctrl", "set", str(pin), "ip", "pd")
+
+
+def gps():
+    """The GPS receiver's pins from the start-up settings, or None if this kit's GPS is set up in another way."""
+    try:
+        config = CONFIG.read_text()
+        device = re.search(r'^DEVICES="?/dev/ttyAMA(\d+)"?\s*$', GPSD.read_text(), re.M)
+        rule, chrony = RULE.read_text(), CHRONY.read_text()
+    except OSError:
+        return None
+    pulse, line = re.findall(r"^dtoverlay=pps-gpio,gpiopin=(\d+)\s*$", config, re.M), re.findall(r"^dtoverlay=uart(\d)(?:-pi5)?\s*$", config, re.M)
+    if len(pulse) != 1 or len(line) != 1 or not device or device[1] != line[0] or int(line[0]) not in SERIAL or int(pulse[0]) not in HEADER:
+        return None
+    if rule.count(f'"pps@{int(pulse[0]):x}.-1"') != 1 or chrony.count(f"ttyAMA{line[0]}.") != 1:
+        return None
+    return {"pps": int(pulse[0]), "serial": int(line[0])}
+
+
+def pi5():
+    try:
+        return "Raspberry Pi 5" in (ROOT / "proc/device-tree/model").read_text()
+    except OSError:
+        return False
+
+
+def look(fan=None):
+    """Writes down what the page needs: the choices, and which pins are free."""
+    fan, place, state, pair = fan or saved(), gps(), pins(), wired()
+    start = read(BOOT)
+    if start is None:
+        start = {"gps": place, "pair": pair}
+        put(BOOT, json.dumps(start))
+    before = start["gps"]
+    mine = {fan["pin"]} if fan["use"] else set()
+    for at in (place, before):
+        if at:
+            mine |= {at["pps"], *SERIAL[at["serial"]]}
+    for at in (pair, start["pair"]):
+        mine |= set(both(at)) if at else set()
+    free = [p for p, kind in state.items() if p not in mine and kind in ("no", "ip")]
+    lines = [k for k in SERIAL if place and (k in (place["serial"], (before or place)["serial"]) or pi5() and all(p in free for p in SERIAL[k]) and (ROOT / f"boot/firmware/overlays/uart{k}-pi5.dtbo").exists())]
+    try:
+        other = standard(CONFIG.read_text())
+    except OSError:
+        other = False
+    used = {fan["pin"]} if fan["use"] else set()
+    used |= {place["pps"], *SERIAL[place["serial"]]} if place else set()
+    pairs = [k for k, bus in PAIRS.items() if pi5() and not used & set(both(k)) and (k in (pair, start["pair"]) or k == "2-3" and other or all(p in free for p in both(k)) and (ROOT / f"boot/firmware/overlays/i2c{bus}-pi5.dtbo").exists())]
+    view = {"battery": saved_battery(), "pairs": pairs, "can": bool(state), "fan": fan, "gps": place, "free": sorted(free), "header": HEADER, "serial": {k: SERIAL[k] for k in lines}, "restart": place != before, "restart_battery": bool(saved_battery()["use"]) and pair != start["pair"], "hot": HOT, "at": time.time()}
+    put(VIEW, json.dumps(view))
+    return view
+
+
+# Changes ---------------------------------------------------------------------------------------------------
+def set_fan(wanted):
+    old, new, view = saved(), None, look()
+    new = fan_choice(wanted, old)
+    if new["use"] and not view["can"]:
+        raise Stop("This computer has no pins that the kit can switch.")
+    if new["use"] and new["pin"] not in view["free"] and not (old["use"] and new["pin"] == old["pin"]):
+        raise Stop(f"GPIO {new['pin']} is in use by something else. Nothing was changed.")
+    moved = old["use"] and (not new["use"] or (old["pin"], old["low"]) != (new["pin"], new["low"]))
+    if moved:
+        run("systemctl", "stop", "kit-fan")                     # Leaves the fan on, so the old pin is let go only now
+        let_go(old["pin"])
+    put(SAVED, json.dumps({**(read(SAVED, {}) or {}), "fan": new}))
+    if new["use"]:
+        run("systemctl", "disable", "-q", "--now", "pi-fan-control")
+        run("systemctl", "enable", "-q", "kit-fan")
+        if run("systemctl", "start" if not moved else "restart", "kit-fan").returncode:
+            raise Stop("The fan program did not start. Look at: journalctl -u kit-fan -n 20")
+    else:
+        run("systemctl", "disable", "-q", "--now", "kit-fan")
+    look(new)
+
+
+def set_gps(wanted):
+    view, old = look(), gps()
+    if not old:
+        raise Stop("This kit’s GPS is set up in another way, so its pins cannot be changed here.")
+    pulse, line = wanted.get("pps"), wanted.get("serial")
+    if type(pulse) is not int or type(line) is not int or line not in view["serial"]:
+        raise Stop("That choice is not valid.")
+    before = (read(BOOT) or {}).get("gps") or old
+    ours = {before["pps"], *SERIAL[before["serial"]], old["pps"], *SERIAL[old["serial"]]}      # Going back to these is fine
+    fan = view["fan"]
+    others = {fan["pin"]} if fan["use"] else set()
+    others |= set(both(wired())) if wired() else set()
+    if pulse not in view["free"] and pulse not in ours or pulse in SERIAL[line] or others & {pulse, *SERIAL[line]}:
+        raise Stop(f"GPIO {pulse} is in use by something else. Nothing was changed.")
+    if (pulse, line) == (old["pps"], old["serial"]):
+        return
+    swaps = [(CONFIG, rf"^dtoverlay=pps-gpio,gpiopin={old['pps']}(?=\s*$)", f"dtoverlay=pps-gpio,gpiopin={pulse}"),
+             (RULE, rf'"pps@{old["pps"]:x}\.-1"', f'"pps@{pulse:x}.-1"')]
+    if line != old["serial"]:
+        swaps += [(CONFIG, rf"^dtoverlay=uart{old['serial']}(?:-pi5)?(?=\s*$)", f"dtoverlay=uart{line}" + ("-pi5" if line else "")),
+                  (GPSD, rf'^DEVICES="?/dev/ttyAMA{old["serial"]}"?(?=\s*$)', f'DEVICES="/dev/ttyAMA{line}"'), (CHRONY, rf"ttyAMA{old['serial']}\.", f"ttyAMA{line}.")]
+    texts = {}
+    for path, find, new in swaps:                               # Everything is worked out first, so a surprise changes nothing
+        texts[path], count = re.subn(find, new, texts.get(path) or path.read_text(), flags=re.M)
+        if count != 1:
+            raise Stop("This kit’s GPS is set up in another way, so its pins cannot be changed here.")
+    were = {path: path.read_text() for path in texts}
+    keep = HOME / "gps-before.json"
+    if not keep.exists():
+        put(keep, json.dumps({str(p.relative_to(ROOT)): text for p, text in were.items()} | {str(p.relative_to(ROOT)): p.read_text() for p in (CONFIG, GPSD, RULE, CHRONY) if p not in were}))
+    try:
+        for path, text in texts.items():
+            put(path, text)
+        if gps() != {"pps": pulse, "serial": line}:
+            raise OSError("not as expected")
+    except OSError:
+        for path, text in were.items():
+            put(path, text)
+        raise Stop("The start-up settings could not be changed. They are as they were.") from None
+    look()
+
+
+def set_battery(wanted):
+    view, old = look(), saved_battery()
+    new = battery_choice(wanted, old)
+    if new["use"] and new["pair"] not in view["pairs"]:
+        raise Stop("Those pins are in use by something else, or this computer cannot use them. Nothing was changed.")
+    were = CONFIG.read_text() if CONFIG.exists() else ""
+    text = re.sub(rf"\n?^\[all\]\n{re.escape(NOTE)}.*\n?", "\n", were, flags=re.M)
+    if new["use"] and not (new["pair"] == "2-3" and standard(text)):
+        pins_ = new["pair"].replace("-", "_")
+        text = text.rstrip("\n") + f"\n\n[all]\n{NOTE}dtoverlay=i2c{PAIRS[new['pair']]}-pi5,pins_{pins_}\n"
+    put(SAVED, json.dumps({**(read(SAVED, {}) or {}), "battery": new}))
+    if text != were:
+        put(CONFIG, text)
+    if new["use"]:
+        put(ROOT / "etc/modules-load.d/kit-battery.conf", "i2c-dev\n")
+        run("modprobe", "i2c-dev")
+        run("systemctl", "enable", "-q", "kit-battery")
+        run("systemctl", "restart", "kit-battery")
+    else:
+        run("systemctl", "disable", "-q", "--now", "kit-battery")
+        METER.unlink(missing_ok=True)
+    if new["capacity"] != old["capacity"] or not new["use"]:
+        CHARGE.unlink(missing_ok=True)
+    look()
+
+
+def undo_gps():
+    kept = read(HOME / "gps-before.json")
+    if not kept:
+        raise Stop("The GPS pins were never changed here.")
+    for name, text in kept.items():
+        put(ROOT / name, text)
+    look()
+    print("The GPS pins are as they were. Restart the kit to use them.")
+
+
+def adopt():
+    """Takes over from the older fan script, with its pin and temperatures. Puts it back if that does not work."""
+    if read(SAVED) is None and OLD.exists() and run("systemctl", "is-enabled", "-q", "pi-fan-control").returncode == 0:
+        text = OLD.read_text()
+        number = lambda name: int(re.search(rf"^{name}=(\d+)\s*$", text, re.M)[1])
+        try:
+            fan = fan_choice({"use": True, "pin": number("GPIO"), "on": number("TEMP_ON") // 1000, "off": number("TEMP_OFF") // 1000})
+        except (TypeError, Stop):
+            print("Fan: its script is not as expected, so it was left alone")
+            return look()
+        put(SAVED, json.dumps({"fan": fan, "took_over": True}))
+        run("systemctl", "disable", "-q", "--now", "pi-fan-control")
+        run("systemctl", "enable", "-q", "kit-fan")
+        run("systemctl", "restart", "kit-fan")
+        for _ in range(20):
+            if (read(STATUS) or {}).get("pin") == fan["pin"] and run("systemctl", "is-active", "-q", "kit-fan").returncode == 0:
+                print(f"Fan: now set in Kit Administration. GPIO {fan['pin']}, on at {fan['on']} °C, off at {fan['off']} °C, as before")
+                break
+            time.sleep(.5)
+        else:
+            run("systemctl", "disable", "-q", "--now", "kit-fan")
+            SAVED.unlink()
+            run("systemctl", "enable", "-q", "--now", "pi-fan-control")
+            print("Fan: the new program did not start, so the old one is back")
+    elif saved()["use"]:
+        run("systemctl", "enable", "-q", "kit-fan")
+        run("systemctl", "restart", "kit-fan")
+    if saved_battery()["use"]:
+        run("systemctl", "enable", "-q", "kit-battery")
+        run("systemctl", "restart", "kit-battery")
+    look()
+
+
+# The fan itself --------------------------------------------------------------------------------------------
+def blow():
+    """Runs all the time. If the temperature cannot be read, or this ends, the fan stays on."""
+    fan, on, told = saved(), True, None
+    if not fan["use"]:
+        return
+    ended = []
+    for sign in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sign, lambda *_: ended.append(1))
+    RUN.mkdir(parents=True, exist_ok=True)
+    try:
+        while not ended:
+            fan = saved()
+            try:
+                heat = int(HEAT.read_text()) / 1000
+            except (OSError, ValueError):
+                heat = None
+            try:
+                testing = 0 < float(TEST.read_text()) - time.time() < 30
+            except (OSError, ValueError):
+                testing = False
+            if heat is None or heat >= HOT or testing or fan["mode"] == "on":
+                on = True
+            elif fan["mode"] == "off":
+                on = False
+            elif heat >= fan["on"]:
+                on = True
+            elif heat <= fan["off"]:
+                on = False
+            drive(fan, on)                                      # Every time, in case something else changed the pin
+            if on != told:
+                print(f"Fan {'on' if on else 'off'}" + (f" at {heat:.0f} °C" if heat is not None else ": the temperature cannot be read"), flush=True)
+                told = on
+            put(STATUS, json.dumps({"on": on, "heat": heat, "pin": fan["pin"], "testing": testing, "at": time.time()}))
+            for _ in range(8):
+                if not ended:
+                    time.sleep(.25)
+    finally:
+        drive(fan, True)
+
+
+# The battery monitor ---------------------------------------------------------------------------------------
+class Bus:
+    """One chip on one I2C bus, read two bytes at a time."""
+    def __init__(self, bus, address):
+        self.file = os.open(ROOT / f"dev/i2c-{bus}", os.O_RDWR)
+        fcntl.ioctl(self.file, 0x0703, address)
+
+    def read(self, register):
+        os.write(self.file, bytes([register]))
+        return struct.unpack(">H", os.read(self.file, 2))[0]
+
+    def write(self, register, value):
+        os.write(self.file, struct.pack(">BH", register, value))
+
+    def close(self):
+        os.close(self.file)
+
+
+class Meter:
+    """Volts, amps, and the charge that is left. That is counted from the last time the battery was full."""
+    def __init__(self, choice, bus, now, clock):
+        self.choice, self.bus = choice, bus
+        if bus.read(0xFE) == 0x5449 and bus.read(0xFF) >> 4 == 0x226:
+            self.chip = "INA226"
+            bus.write(0, 0x4927)                                # Averages 128 readings, all the time
+        elif bus.read(0) in (0x399F, 0x3FFF):
+            self.chip = "INA219"
+            bus.write(0, 0x3FFF)
+        else:
+            raise Stop("Something answers at this address, but it is not an INA226 or INA219.")
+        kept = read(CHARGE, {}) or {}
+        self.left, self.sure = kept.get("left"), bool(kept.get("sure")) and 0 <= clock - kept.get("at", 0) < 600      # Off for longer: it may have been charged meanwhile
+        self.at, self.full, self.flat = now, 0, 0
+        self.kept = clock
+
+    def step(self, now, clock):
+        signed = struct.unpack(">h", struct.pack(">H", self.bus.read(1)))[0]
+        if self.chip == "INA226":
+            volts, drop = self.bus.read(2) * .00125, signed * .0025      # Millivolts over the shunt
+        else:
+            volts, drop = (self.bus.read(2) >> 3) * .004, signed * .01
+        amps = drop / self.choice["shunt"] * (-1 if self.choice["reverse"] else 1)      # Above zero: the kit uses the battery
+        gone, self.at = min(now - self.at, 10), now
+        size = self.choice["capacity"]
+        if self.left is not None:
+            self.left = min(size, max(0, self.left - amps * gone / 3600))
+        self.full = self.full + gone if volts >= self.choice["full"] and -.05 * size <= amps <= .02 * size else 0
+        self.flat = self.flat + gone if volts <= self.choice["empty"] and amps > 0 else 0
+        if self.full >= 60 or self.flat >= 30:
+            self.left, self.sure = size if self.full >= 60 else 0.0, True
+        if clock - self.kept >= 60 or clock < self.kept:
+            self.keep(clock)
+        share = None if self.left is None else round(100 * self.left / size)
+        if self.left is not None and amps > .02:
+            hours = self.left / amps
+        elif self.left is not None and amps < -.02:
+            hours = (size - self.left) / -amps
+        else:
+            hours = None
+        return {"volts": round(volts, 2), "amps": round(amps, 2), "watts": round(volts * amps, 1), "share": share, "sure": self.sure, "hours": hours and round(min(hours, 999), 1),
+                "low": bool(self.flat >= 30 or share is not None and self.choice["low"] and share <= self.choice["low"] and amps > -.02), "chip": self.chip, "over": abs(drop) > (80 if self.chip == "INA226" else 310), "at": clock}
+
+    def keep(self, clock):
+        self.kept = clock
+        put(CHARGE, json.dumps({"left": self.left, "sure": self.sure, "at": clock}))
+
+
+def watch():
+    """Reads the battery every second. Turns low power mode on once when the battery gets low, if an admin chose that."""
+    choice = saved_battery()
+    if not choice["use"]:
+        return
+    ended, meter, bus, saved_power, told = [], None, None, False, ""
+    for sign in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sign, lambda *_: ended.append(1))
+    RUN.mkdir(parents=True, exist_ok=True)
+    while not ended:
+        try:
+            if not meter:
+                bus = Bus(PAIRS[choice["pair"]], choice["address"])
+                meter = Meter(choice, bus, time.monotonic(), time.time())
+                print(f"{meter.chip} found", flush=True)
+            if FULL.exists():
+                FULL.unlink()
+                meter.left, meter.sure = choice["capacity"], True
+                meter.keep(time.time())
+            state, told = meter.step(time.monotonic(), time.time()), ""
+            if state["low"] and choice["saver"] and not saved_power:
+                saved_power = True
+                print("Battery low: low power mode on", flush=True)
+                run("kit-power", "on")
+            elif state["share"] is not None and state["share"] > choice["low"] + 10:
+                saved_power = False
+            pause = 1
+        except (OSError, Stop) as why:
+            fault = str(why) if isinstance(why, Stop) else "I2C is off. Restart the kit to turn it on." if isinstance(why, FileNotFoundError) else "The battery monitor does not answer. Check its wires and its address."
+            if meter:
+                meter.keep(time.time())
+            if bus:
+                bus.close()
+            if fault != told:
+                print(fault, flush=True)
+            state, meter, bus, told, pause = {"fault": fault, "at": time.time()}, None, None, fault, 5
+        put(METER, json.dumps(state))
+        for _ in range(pause * 4):
+            if not ended:
+                time.sleep(.25)
+    if meter:
+        meter.keep(time.time())
+
+
+def main(words):
+    os.umask(0o022)
+    word = words[0] if len(words) == 1 else "" if not words else "?"
+    if word == "fan":
+        return blow()
+    if word == "battery":
+        return watch()
+    if word not in ("", "set", "start", "adopt", "undo-gps", "give-back"):
+        sys.exit(__doc__)
+    for folder in (HOME, RUN):
+        folder.mkdir(parents=True, exist_ok=True)
+    with open(RUN / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if word == "":
+            view, now = look(), read(STATUS) or {}
+            fan, place = view["fan"], view["gps"]
+            print(f"Fan: GPIO {fan['pin']} (header pin {HEADER[fan['pin']]}), {fan['mode']}, on at {fan['on']} °C, off at {fan['off']} °C. Now {'on' if now.get('on') else 'off'}." if fan["use"] else "Fan: not controlled by the kit.")
+            print(f"GPS: timing on GPIO {place['pps']} (header pin {HEADER[place['pps']]}), serial on GPIO {SERIAL[place['serial']][0]} and {SERIAL[place['serial']][1]}." if place else "GPS: set up in another way.")
+            cell, now = view["battery"], read(METER) or {}
+            print(f"Battery monitor: data on GPIO {both(cell['pair'])[0]}, clock on GPIO {both(cell['pair'])[1]}, address 0x{cell['address']:x}. " + (now.get("fault") or f"{now.get('volts', '?')} V, {now.get('amps', '?')} A, {now.get('share', '?')} %") if cell["use"] else "Battery monitor: not used.")
+            print("Free pins: " + ", ".join(map(str, view["free"])) + (". Restart the kit to use the new GPS pins." if view["restart"] else ". Restart the kit to use the battery monitor." if view["restart_battery"] else "."))
+        elif word == "set":
+            try:
+                wanted = json.loads(os.read(os.open(REQUEST, os.O_RDONLY | os.O_NOFOLLOW), 4096))
+                REQUEST.unlink()
+                action = wanted["action"]
+            except (OSError, ValueError, KeyError, TypeError):
+                raise Stop("That choice is not valid.") from None
+            if action == "fan":
+                set_fan(wanted.get("fan"))
+            elif action == "gps":
+                set_gps(wanted)
+            elif action == "test" and saved()["use"]:
+                put(TEST, str(time.time() + 10))
+            elif action == "battery":
+                set_battery(wanted.get("battery"))
+            elif action == "full" and saved_battery()["use"]:
+                put(FULL, "")
+            elif action == "look":
+                look()
+            else:
+                raise Stop("That choice is not valid.")
+        elif word == "give-back":                               # When the kit's tools are removed
+            if (read(SAVED) or {}).get("took_over") and OLD.exists():
+                fan = saved()
+                run("systemctl", "disable", "-q", "--now", "kit-fan")
+                if fan["use"] and not fan["low"]:
+                    put(OLD, re.sub(r"^GPIO=\d+$", f"GPIO={fan['pin']}", OLD.read_text(), flags=re.M))
+                    OLD.chmod(0o755)
+                    run("systemctl", "enable", "-q", "--now", "pi-fan-control")
+                elif fan["use"]:
+                    print("The fan's own script cannot switch this kind of wiring, so nothing switches the fan now.")
+        else:
+            {"start": look, "adopt": adopt, "undo-gps": undo_gps}[word]()
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Stop as why:
+        (HOME / "said").write_text(str(why)) if sys.argv[1:] == ["set"] and HOME.is_dir() else None
+        sys.exit(str(why))

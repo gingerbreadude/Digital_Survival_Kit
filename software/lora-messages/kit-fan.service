@@ -1,0 +1,11 @@
+[Unit]
+Description=Survival Kit fan
+Conflicts=pi-fan-control.service
+
+[Service]
+ExecStart=/usr/local/sbin/kit-pins fan
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

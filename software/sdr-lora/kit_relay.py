@@ -11,7 +11,7 @@ import time
 from zlib import crc32
 
 from kit_bot import MARK
-from kit_bridge import CODED, MESSAGES, PASSED, PIN, PLACES, WINDOW, Bridge
+from kit_bridge import CODED, IMPORTANT, MESSAGES, PASSED, PIN, PLACES, WINDOW, Bridge
 from kit_core import TAG
 
 log = logging.getLogger("kit-mesh.relay")
@@ -20,10 +20,11 @@ MOST = 8                                       # Links
 
 class Relay(Bridge):
     """A link is {"id", "source", "to", "net" of "to", "messages", "places"}."""
+    owner = "relay"
 
     def __init__(self, bridge, sdr, *rest, **more):
         super().__init__(*rest, **more)
-        self.bridge, self.sdr = bridge, sdr
+        self.bridge, self.sdr, self.urgent, self.on_fail = bridge, sdr, bridge.urgent, bridge.on_fail
         sdr.on_text, sdr.on_place, sdr.linked = self.message, self.place, self.summary
         sdr.attach(self.core)
 
@@ -50,7 +51,10 @@ class Relay(Bridge):
         with self.lock:
             for link in self.links():
                 if link["source"] == conv and link["messages"] and not self.both_ways(conv, link["to"]):
-                    self.add(link, None, "text", (name[:20], text))
+                    if IMPORTANT.match(text):
+                        self.urgent.add(self.owner, link["id"], conv, link["to"], conv.endswith(TAG), name[:20], text)
+                    else:
+                        self.add(link, None, "text", (name[:20], text))
 
     def place(self, conv, node, name, lat, lon, rough=False):
         if abs(lat) > 90 or abs(lon) > 180 or not (lat or lon):

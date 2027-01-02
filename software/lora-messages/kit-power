@@ -1,0 +1,149 @@
+#!/usr/bin/python3 -I
+"""Low power mode: turns off what uses much power, and keeps Messages, maps, the library and the kit's Wi-Fi on. Runs as root.
+
+  sudo kit-power            is it on, and what does it turn off
+  sudo kit-power on         save power, also after a restart
+  sudo kit-power off        everything back to normal
+Kit Administration and the kit's own screen ask for the same through a request file, which is checked again here."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+ROOT = Path(os.environ.get("KIT_POWER_ROOT", "/"))
+HOME, REQUEST = ROOT / "var/lib/kit-power", Path(os.environ.get("KIT_POWER_REQUEST", "/run/kit-mesh/power-request.json"))
+STATE, SHUT, SITE, SPEED = HOME / "state.json", HOME / "off", ROOT / "etc/nginx/kit-site/power.conf", ROOT / "sys/devices/system/cpu/cpufreq"
+PATHS = {"PATH": os.environ.get("KIT_POWER_PATH", "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"), "LC_ALL": "C.UTF-8"}
+UNITS = {"tv": "kit-tv", "video": "kit-video", "sdr": "survival-kit-radio"}      # A service whose file is in SHUT does not start: see the drop-in below
+PAGES = {"tv": ("(manager/)?tv", "tv/api|manager/tv/api"), "video": ("(manager/)?videos", ""), "sdr": ("radio", "radio/api")}
+USUAL = {"tv": True, "video": True, "sdr": False, "cpu": True, "screen": 2}       # What is turned off. screen: minutes until it sleeps, 0 for never
+MINUTES = (0, 1, 2, 5, 10)
+
+
+def run(*words):
+    return subprocess.run(words, capture_output=True, text=True, env=PATHS, timeout=60)
+
+
+def put(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    draft = path.with_name("." + path.name + ".new")
+    draft.write_text(text)
+    draft.chmod(0o644)
+    draft.replace(path)
+
+
+def checked(choices, base=USUAL):
+    """The choices, with anything unknown or of the wrong kind left as it was."""
+    choices = choices if isinstance(choices, dict) else {}
+    return {key: choices[key] if type(choices.get(key)) is type(old) and (key != "screen" or choices[key] in MINUTES) else old for key, old in base.items()}
+
+
+def load():
+    try:
+        state = json.loads(STATE.read_text())
+        return {"on": state["on"] is True, "since": float(state["since"]), "choices": checked(state["choices"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"on": False, "since": 0, "choices": dict(USUAL)}
+
+
+def pages(closed):
+    """The web server's part: pages of what is off explain why, instead of an error."""
+    text = "# Written by kit-power. Changes here are lost.\nlocation = /power { return 301 /power/; }\nlocation = /power/state.json { alias %s; default_type application/json; add_header Cache-Control no-store always; }\n" % STATE
+    for key in closed:
+        page, calls = PAGES[key]
+        if calls:
+            text += 'if ($uri ~ "^/(%s)(/|$)") { return 503; }\n' % calls
+        text += 'if ($uri ~ "^/%s(/|$)") { return 302 /power/?off=%s; }\n' % (page, key)
+    old = SITE.read_text() if SITE.exists() else None
+    if text == old:
+        return True
+    put(SITE, text)
+    if run("nginx", "-t").returncode:
+        SITE.unlink() if old is None else put(SITE, old)
+        return False
+    run("systemctl", "reload", "nginx")
+    return True
+
+
+def speed(slow):
+    for policy in SPEED.glob("policy*"):
+        try:
+            (policy / "scaling_max_freq").write_text((policy / ("cpuinfo_min_freq" if slow else "cpuinfo_max_freq")).read_text())
+        except OSError as error:
+            print("Processor speed:", error, file=sys.stderr)
+
+
+def settle(state):
+    """Makes the kit match the state. Safe to repeat."""
+    choices, new = state["choices"], []
+    closed = [key for key in UNITS if state["on"] and choices[key]]
+    SHUT.mkdir(parents=True, exist_ok=True)
+    for key, unit in UNITS.items():
+        if not (ROOT / f"etc/systemd/system/{unit}.service").exists():
+            continue
+        drop = ROOT / f"etc/systemd/system/{unit}.service.d/50-kit-power.conf"
+        text = f"# Written by kit-power: low power mode keeps this off, also after a restart\n[Unit]\nConditionPathExists=!/var/lib/kit-power/off/{key}\n"
+        if not drop.exists() or drop.read_text() != text:
+            put(drop, text)
+            new.append(unit)
+    if new:
+        run("systemctl", "daemon-reload")
+    was = {key for key in UNITS if (SHUT / key).exists()}
+    for key in UNITS:
+        (SHUT / key).touch(mode=0o644) if key in closed else (SHUT / key).unlink(missing_ok=True)
+    put(STATE, json.dumps(state))
+    told = pages(closed)
+    for key in closed:
+        run("systemctl", "stop", UNITS[key])
+    wrong = [UNITS[key] for key in was - set(closed) if run("systemctl", "start", UNITS[key]).returncode]
+    speed(state["on"] and choices["cpu"])
+    return ([] if told else ["the web server did not accept its part"]) + [unit + " did not start" for unit in wrong]
+
+
+def turn(on, choices=None):
+    state = load()
+    state["choices"] = checked(choices, state["choices"])
+    if on != state["on"]:
+        state["since"] = time.time()
+    state["on"] = on
+    return settle(state)
+
+
+def main(words):
+    os.umask(0o022)
+    word = words[0] if len(words) == 1 else "" if not words else "?"
+    if word == "":
+        state = load()
+        names = {"tv": "TV", "video": "videos", "sdr": "radio and SDR", "cpu": "full processor speed"}
+        print("Low power mode is " + ("on" if state["on"] else "off") + ". When on, it turns off: " + ", ".join(n for k, n in names.items() if state["choices"][k])
+              + (f". The kit's own screen sleeps after {state['choices']['screen']} min." if state["choices"]["screen"] else "."))
+        return
+    if word == "is-on":
+        sys.exit(0 if load()["on"] else 1)
+    if word not in ("on", "off", "set", "start"):
+        sys.exit(__doc__)
+    HOME.mkdir(parents=True, exist_ok=True)
+    with open(HOME / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if word == "set":
+            try:
+                wanted = json.loads(os.read(os.open(REQUEST, os.O_RDONLY | os.O_NOFOLLOW), 4096))
+                REQUEST.unlink()
+                on, choices = wanted["on"], wanted.get("choices")
+                assert type(on) is bool
+            except (OSError, ValueError, KeyError, TypeError, AssertionError):
+                sys.exit("That choice is not valid.")
+            wrong = turn(on, choices)
+        else:
+            wrong = settle(load()) if word == "start" else turn(word == "on")
+    if wrong:
+        sys.exit("Not everything worked: " + ", ".join(wrong) + ".")
+    if word in ("on", "off"):
+        main([])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

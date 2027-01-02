@@ -3,6 +3,8 @@ const admin = document.querySelector("main").dataset.admin === "1";
 const base = admin ? "/manager/mesh/" : "/mesh/";
 const STATUS = {sending:"Sending…", relayed:"Picked up by another radio", delivered:"Delivered",
   unconfirmed:"Sent, but no radio confirmed it", failed:"Not sent", sent:"Sent", unknown:"Sent, delivery unknown", received:""};
+const BOT = "bot";                                                 // The tab with all talk with the kit bot
+let botWho = "", unreadNow = {};
 let data = null, current = null, drawn = "", draftDm = null;
 
 function notice(text) { $("notice").textContent = text; $("notice").hidden = !text; }
@@ -44,15 +46,74 @@ function conversations() {
   // Keep history readable while the radio is unplugged or a channel is gone.
   for (const m of data.messages) if (!m.conv.startsWith("dm:"))
     add(m.conv, (m.conv.startsWith("prv:") ? "🔒 " : "") + m.conv.slice(4), false, m.conv.startsWith("pub:"));
+  if (data.messages.some(m => m.bot) || data.bot && data.full && data.bot_tab) add(BOT, "🤖 Kit bot", false, false);
   return list;
 }
+const isIn = (m, conv) => conv === BOT ? m.bot : m.conv === conv && !m.bot;
+// What this browser has read, shared with the message box in the bar (bar.js)
+window.kitOpen = () => !document.hidden && $("chat").offsetParent !== null ? current : null;
+function unread(list) {
+  let reading = null;
+  try { reading = JSON.parse(localStorage.getItem("kit-bar-read")); } catch {}
+  const before = JSON.stringify(reading), last = c => Math.max(0, ...data.messages.filter(m => isIn(m, c)).map(m => m.id)), open = kitOpen();
+  reading ??= {all:Math.max(0, ...data.messages.map(m => m.id))};
+  for (const c of list) if (!c.conv.startsWith("dm:")) reading[c.conv] ??= last(c.conv);      // Opening a channel does not make its older messages new
+  if (open) reading[open] = Math.max(reading[open] || 0, last(open));
+  if (JSON.stringify(reading) !== before) {
+    try { localStorage.setItem("kit-bar-read", JSON.stringify(reading)); top.dispatchEvent(new Event("kit-read")); } catch {}
+  }
+  return Object.fromEntries(list.map(c => [c.conv, data.messages.filter(m => isIn(m, c.conv) && (c.conv === BOT || !m.quiet) && (!m.outgoing || m.web) && m.id > Math.max(reading.all || 0, reading[c.conv] || 0)).length]));
+}
+let mayManage = false;                                               // Admins get a link from the bot's messages to its settings
+fetch("/login/state.json", {cache:"no-store"}).then(r => r.json()).then(me => { mayManage = Boolean(me.in && me.rights?.some(r => r === "messages" || r === "lora")); }).catch(() => {});
+function botPeople(messages) {                                     // Who wrote to the bot. Choosing one shows only that talk
+  const box = $("bot-people"), people = new Map();
+  box.hidden = current !== BOT || !messages.length;
+  $("bot-manage").hidden = current !== BOT || !mayManage;
+  if (box.hidden) return messages;
+  for (const m of messages) if (m.peer) {
+    const one = people.get(m.peer) || {name:data.nodes.find(n => n.id === m.peer)?.name || m.peer, count:0, at:0};
+    if (!m.outgoing) { one.name = m.name; one.count++; } one.at = Math.max(one.at, m.at); people.set(m.peer, one);
+  }
+  if (!people.has(botWho)) botWho = "";
+  const rows = [["", "Everyone"], ...[...people].sort((a, b) => b[1].at - a[1].at).map(([id, p]) => [id, p.name + " · " + p.count + " · " + ago(p.at)])], signature = JSON.stringify([rows, botWho]);
+  if (box.dataset.drawn !== signature) {
+    const focus = document.activeElement?.parentElement === box ? [...box.children].indexOf(document.activeElement) : -1;
+    box.dataset.drawn = signature;
+    box.replaceChildren(...rows.map(([id, label]) => { const pick = element("button", label); pick.type = "button"; pick.setAttribute("aria-pressed", id === botWho); pick.onclick = () => { botWho = id; render(); }; return pick; }));
+    box.children[focus]?.focus();
+  }
+  return botWho ? messages.filter(m => m.peer === botWho) : messages;
+}
+const isKits = conv => data?.channels.some(c => c.conv === conv && c.net === "kits");
 const isCore = conv => Boolean(conv && (conv.startsWith("dm:core:") || !conv.startsWith("dm:") && conv.endsWith(" (MeshCore)")));
+const canPass = () => Boolean(data?.linked?.includes(current));
+const written = () => { const text = $("text").value.trim(); return canPass() && $("important").checked && !/^!!/.test(text) ? "!! " + text : text; };
+const PASSING = {waiting:"Waiting to be passed on", confirmed:"Passed on and confirmed by a radio", sent:"Passed on. MeshCore channels cannot confirm it", unconfirmed:"Passed on, not confirmed", failed:"NOT passed on", stopped:"Stopped"};
+function showUrgent() {                                                // Important messages and what became of them
+  const here = (data.urgent || []).filter(u => u.conv === current), fine = here.filter(u => ["confirmed", "sent"].includes(u.state)).slice(-2);
+  const mine = here.filter(u => fine.includes(u) || !["confirmed", "sent"].includes(u.state)), signature = JSON.stringify(mine);
+  $("important-row").hidden = !canPass();
+  if ($("urgent").dataset.drawn === signature) return;
+  $("urgent").dataset.drawn = signature;
+  $("urgent").replaceChildren(...mine.map(u => {
+    const bad = u.state === "failed" || u.state === "unconfirmed", item = element("div", undefined, bad ? "mesh-warn" : "muted"), clock = at => new Date(at * 1000).toLocaleTimeString([], {timeStyle:"short"});
+    item.append(element("strong", "Important, " + clock(u.at) + ": "), (u.name ? u.name + ": " : "") + u.text, element("div",
+      [(u.state === "sent" && u.why ? "Passed on" : PASSING[u.state]) + " · " + u.to, u.tries > 1 && u.state !== "unconfirmed" ? "sent " + u.tries + " times" : "", u.why, u.state === "waiting" ? "The kit keeps trying until " + clock(u.until) : ""].filter(Boolean).join(". ").replace(/\.\. /g, ". ")));
+    if (admin && (bad || ["waiting", "stopped"].includes(u.state))) {
+      const button = element("button", u.state === "waiting" ? "Stop trying" : "Try again"); button.type = "button";
+      button.onclick = () => act(() => post(base + "bridge", {action:u.state === "waiting" ? "stop" : "retry", number:u.id}));
+      item.append(button);
+    }
+    return item;
+  }));
+}
 function count() {
-  const used = new TextEncoder().encode($("author").value.trim() + ": " + $("text").value.trim()).length;
+  const used = new TextEncoder().encode($("author").value.trim() + ": " + written()).length;
   const left = (data ? data.channels.find(c => c.conv === current)?.max ?? (isCore(current) ? 158 : data.max) : 200) - used;
   $("count").textContent = left >= 0 ? left + " left" : -left + " too long";
   $("count").classList.toggle("over", left < 0);
-  $("send").disabled = left < 0 || !data || !(isCore(current) ? data.core : data.radio).connected;
+  $("send").disabled = left < 0 || !data || !(isKits(current) || (isCore(current) ? data.core : data.radio).connected);
 }
 const megabytes = size => Math.max(1, Math.round(size / 1e6)) + " MB";
 function showApps() {                                                 // What visitors can download
@@ -125,29 +186,97 @@ function uploadApp() {
   };
   send.send(file);
 }
-let codesDrawn = "";
+// The channels that the signed-in account opens
+let keysDrawn = "";
+function showKeys() {
+  const box = $("my-keys"), mine = data.account, signature = JSON.stringify([mine, data.full, data.local, data.plain]);
+  if (signature === keysDrawn) return;
+  keysDrawn = signature; box.replaceChildren();
+  if (admin || data.local || data.plain) return;
+  if (!mine) {
+    const line = element("p", "", "muted"), link = element("a", "Sign in"); link.href = "/login/?next=/mesh/";
+    line.append(link, " first to keep codes with your account, for all your devices."); box.append(line); return;
+  }
+  box.append(element("p", "Signed in as " + mine.name + ". Codes you enter here are kept with your account.", "muted"));
+  const list = element("ul", "", "mesh-links");
+  const row = (name, about, conv) => {
+    const item = element("li"), words = element("span", name + ": " + about); item.append(words);
+    if (conv !== null) { const drop = element("button", "Remove"); drop.type = "button"; drop.setAttribute("aria-label", "Remove " + name + " from my account");
+      drop.onclick = async () => await ask({title:"Remove " + name.replace("🔒 ", "") + " from your account?", yes:"Remove", why:"You need its access code to open it again, on all your devices."}) && act(async () => { await post("/mesh/keep", {do:"drop", conv}); notice("Removed from your account."); }); item.append(drop); }
+    list.append(item);
+  };
+  if (mine.everything) row("Everything", "kept with your code", "");
+  mine.kept.forEach(c => row("🔒 " + c.name, "kept with your code", c.conv)); mine.given.forEach(c => row("🔒 " + c.name, "opened for you by an admin", null));
+  if (list.children.length) box.append(list);
+  if (mine.loose) { const keep = element("button", "Keep this browser’s codes with my account"); keep.type = "button"; keep.onclick = () => act(async () => { await post("/mesh/keep", {do:"keep"}); notice("Kept with your account."); }); box.append(keep); }
+}
+// For admins: which channels each account opens
+let accountsDrawn = "";
+function showAccounts() {
+  const all = data.accounts; $("accounts-box").hidden = !data.rights.includes("messages"); if ($("accounts-box").hidden) return;
+  const pick = $("account-who"), channels = data.channel_codes, signature = JSON.stringify([all, channels.map(c => [c.conv, c.name]), pick.value]);
+  if (signature === accountsDrawn) return;
+  const focus = document.activeElement?.dataset?.give, chosen = pick.value;
+  $("accounts-pick").hidden = !all?.length; $("accounts-none").textContent = !all ? "The kit cannot list the accounts right now." : all.length ? "" : "There are no accounts yet. The kit’s owner adds them under Accounts & sign-ins.";
+  pick.replaceChildren(...(all || []).map(a => new Option(a.name, a.id))); if ((all || []).some(a => a.id === chosen)) pick.value = chosen;
+  accountsDrawn = JSON.stringify([all, channels.map(c => [c.conv, c.name]), pick.value]);
+  const one = (all || []).find(a => a.id === pick.value), box = $("account-channels"); box.replaceChildren(); $("account-note").textContent = "";
+  if (!one) return;
+  if (one.all) { $("account-note").textContent = one.name + " is an admin for messages or LoRa radios, so every channel is open already."; return; }
+  const tick = (conv, name, on, hint) => {
+    const label = element("label"), check = element("input"); check.type = "checkbox"; check.checked = on; check.dataset.give = conv || "all";
+    check.onchange = async () => {
+      const give = check.checked;
+      const sure = await ask(give ? {title:"Open " + name + " for " + one.name + "?", yes:"Open channel", why:one.name + " can read this channel, also older messages, and write in it, on every device they sign in on. A new access code does not change that: untick it here to end it."}
+        : {title:"Take " + name + " back from " + one.name + "?", yes:"Take back", why:"It closes on all their devices. If they know the access code they can enter it again, and phone alerts they set up keep coming. Replace the code to stop both."});
+      if (!sure) { check.checked = !give; return; }
+      accountsDrawn = ""; await act(async () => { await post(base + "account", {id:one.id, conv, on:give}); notice(give ? name + " is open for " + one.name + "." : name + " is closed for " + one.name + "."); });
+    };
+    label.append(check, " " + name + (hint ? " (" + hint + ")" : "")); box.append(label);
+  };
+  if (one.everything) tick("", "Everything", true, "with the Everything code, also direct messages");
+  channels.forEach(c => tick(c.conv, c.name, one.given.includes(c.conv) || one.kept.includes(c.conv), one.given.includes(c.conv) ? "" : one.kept.includes(c.conv) ? "with their code" : ""));
+  if (!channels.length) $("account-note").textContent = "There are no private channels yet.";
+  if (focus) box.querySelector('[data-give="' + CSS.escape(focus) + '"]')?.focus();
+}
+let codesDrawn = "", bared = "", baredTimer;      // bared: the Everything code while it is shown
+function bare(code) {
+  clearTimeout(baredTimer); bared = code; codesDrawn = "";
+  if (code) baredTimer = setTimeout(() => bare(""), 60000);
+  if (data) showCodes(data.local ? $("kit-codes") : $("all-codes"), !data.local);
+}
 function showCodes(box, editable) {
-  const codes = [...data.channel_codes.map(c => [c.conv, "🔒 " + c.name, c.code]), ["", "Everything", data.code || "Not shown yet. Enter it once on any phone, or make a new one under Manage."]];
-  const signature = JSON.stringify(codes);
+  const codes = [...data.channel_codes.map(c => [c.conv, "🔒 " + c.name, c.code]), ["", "Everything", data.code ? bared || "••••••••" : "Not shown yet. Enter it once on any phone, or make a new one under Manage."]];
+  const signature = JSON.stringify([codes, data.code_id]), refocus = document.activeElement?.id === "bare-code";
   if (signature === codesDrawn) return;
   codesDrawn = signature;
   box.replaceChildren(...codes.map(([conv, name, code]) => {
     const row = element("div");
     row.append(element("dt", name), element("dd", code));
+    if (!conv && data.code) {
+      const peek = element("button", bared ? "Hide" : "Show");
+      peek.id = "bare-code"; peek.type = "button"; peek.setAttribute("aria-label", peek.textContent + " the Everything code");
+      peek.onclick = () => bared ? bare("") : act(async () => { bare((await post(base + "code-show", {})).code); });
+      if (!bared) row.children[1].setAttribute("aria-label", "Hidden");
+      row.append(peek);
+    }
     if (editable) {
       const button = element("button", "New code");
       button.setAttribute("aria-label", "New code for " + name);
       button.onclick = async () => await ask({title:"Replace the code for " + name.replace("🔒 ", "") + "?", yes:"Replace code",
-        why:conv ? "The old code stops working, so everyone who used it loses this channel here until you give them the new one. It does not remove the channel from people’s own radios."
+        why:conv ? "The old code stops working, so everyone who used it loses this channel here until you give them the new one. Accounts that an admin opened the channel for keep it. It does not remove the channel from people’s own radios."
           : "This code opens every private channel and all direct messages. The old one stops working for everyone. Give the new one only to people who should read everything."}) && act(async () => {
         await post(base + "code", {conv});
-        notice("New code created.");
+        if (!conv) bare("");
+        notice(conv ? "New code created." : "New code created. Select Show to see it.");
       });
       row.append(button);
     }
     return row;
   }));
+  if (refocus) $("bare-code")?.focus();
 }
+addEventListener("pagehide", () => { if (bared) bare(""); });
 const WIFI_NOTE = "The radio joins the kit’s Wi-Fi and its own Bluetooth turns off, so phones can no longer connect to it. " +
   "Guests on the kit’s Wi-Fi are kept away from it and from each other’s devices. " +
   "Someone who has the Wi-Fi password and special tools could still record the radio’s traffic, including private channel keys.";
@@ -156,7 +285,9 @@ const MOVE_NOTE = "The Pi has one antenna for Wi-Fi and Bluetooth, so its 2.4 GH
 const LINK = {connected:"Connected", connecting:"Connecting…", held:"Disconnected by you", broken:"Needs pairing again: forget it, then search", flashing:"Being set up"};
 const KIND = {meshtastic:"Works with this kit’s messages and map, and with the Meshtastic phone app.",
   meshcore:"Works with the MeshCore phone app by Bluetooth. Choose the other version if this kit should use the radio.",
-  meshcore_usb:"The kit can use it by USB, next to its Meshtastic radio, and pass messages between the two networks."};
+  meshcore_usb:"The kit can use it by USB, next to its Meshtastic radio, and pass messages between the two networks.",
+  meshcore_repeater:"Passes on MeshCore messages for everyone in range, so they reach farther. It works on its own, high up and with steady power. The kit and phones cannot send messages through it by USB or Bluetooth."};
+function setTune(tune) { ["mhz", "khz", "sf", "cr"].forEach((k, i) => { $("tune-" + k).value = tune[i]; }); }
 function options(select, list, value) {
   const drawn = JSON.stringify(list);
   if (select.dataset.drawn === drawn) return;                       // Leaves a choice alone
@@ -164,6 +295,30 @@ function options(select, list, value) {
   select.dataset.drawn = drawn;
   select.replaceChildren(...list.map(([key, name]) => new Option(name, key)));
   if (list.some(([key]) => key === before)) select.value = before;
+}
+function showFirmware(fw, flashing) {
+  const job = fw.job, working = job?.state === "working", signature = JSON.stringify([fw, flashing]);
+  $("fw").hidden = !fw.makers.length;
+  if ($("fw-list").dataset.drawn === signature) return;
+  $("fw-list").dataset.drawn = signature;
+  $("fw-state").hidden = !job; $("fw-state").classList.toggle("mesh-warn", job?.state === "failed");
+  $("fw-state").textContent = !job ? "" : working ? "Getting " + job.name + " firmware" + (job.percent === null ? "…" : ": " + job.percent + "%") : job.note;
+  $("fw-list").replaceChildren(...fw.makers.map(m => {
+    const item = element("li"), row = element("div", undefined, "mesh-row"), pick = element("select"), latest = element("button", "Get the newest");
+    pick.append(...m.versions.map(v => new Option(v.version + (v.id ? "" : " (came with the kit)"), v.id))); pick.value = m.use; pick.disabled = flashing || working;
+    pick.setAttribute("aria-label", m.name + " version for new radios");
+    pick.onchange = () => act(() => post(base + "flash", {action:"version", key:m.maker, version:pick.value}));
+    latest.type = "button"; latest.disabled = working; latest.setAttribute("aria-label", "Get the newest " + m.name + " firmware");
+    latest.onclick = async () => await ask({title:"Get the newest " + m.name + " firmware from the internet?", about:m.maker === "meshtastic" ? "The download is about 200 MB. The kit keeps about 17 MB of it." : "The download is about 8 MB.", yes:"Use the internet", once:"internet", why:"The kit works offline. This contacts an outside site, which sees your internet address and which firmware you asked for. You are asked once per visit."}) && act(() => post(base + "flash", {action:"latest", key:m.maker}));
+    row.append(pick, latest);
+    if (m.use) {
+      const drop = element("button", "Delete"); drop.type = "button"; drop.disabled = flashing || working; drop.setAttribute("aria-label", "Delete the chosen " + m.name + " version");
+      drop.onclick = () => confirm("Delete this version of " + m.name + "? New radios get the one that came with the kit.") && act(() => post(base + "flash", {action:"remove", key:m.use}));
+      row.append(drop);
+    }
+    item.append(element("strong", m.name), row);
+    return item;
+  }));
 }
 function showFlash() {
   const f = data.flash, job = f.job, working = job?.state === "working", plugged = f.radios.length > 0;
@@ -173,6 +328,8 @@ function showFlash() {
   options($("flash-kind"), f.kinds.map(([key, name, version]) => [key, name + " " + version]), "meshtastic");
   options($("flash-region"), f.regions, f.region || "us");
   $("flash-about").textContent = KIND[$("flash-kind").value] || "";
+  $("flash-secret-row").hidden = $("flash-kind").value !== "meshcore_repeater"; $("flash-secret").required = !$("flash-secret-row").hidden;
+  showFirmware(f.firmware, working);
   $("flash-job").hidden = !job;
   if (job) {
     const text = working ? job.step + (job.percent === null ? "…" : ": " + job.percent + "%") + " Keep the radio plugged in." : job.note;
@@ -204,9 +361,10 @@ function showRadios() {
   if ($("links").dataset.drawn !== signature) {
     $("links").dataset.drawn = signature;
     $("links").replaceChildren(...rows.map(l => {
-      const item = element("li"), about = element("div"), row = element("div", undefined, "mesh-row"), via = {usb:"USB", wifi:"Wi-Fi", bt:"Bluetooth"}[l.kind];
+      const item = element("li"), about = element("div"), row = element("div", undefined, "mesh-row"); item.dataset.find = [l.node, l.key].filter(Boolean).join(" ");
+      const via = {usb:"USB", wifi:"Wi-Fi", bt:"Bluetooth"}[l.kind];
       const other = l.mesh && l.mesh !== "meshcore";
-      const state = l.mesh === "meshcore_phone" && l.state !== "flashing" ? "Set up for a phone, so the kit cannot use it" : other && l.state !== "flashing" ? "The kit cannot use this radio’s firmware" : l.mesh && l.silent && !["connected", "flashing", "held", "away"].includes(l.state) ? "Not answering. The phone version of MeshCore does not work by USB" : LINK[l.state] || (l.state === "away" ? "Not plugged in" : l.kind === "bt" && !data.air.bluetooth ? "Bluetooth is off" : l.kind !== "usb" ? (l.auto && data.radio_auto ? "Not connected. Connects when in range" : "Not connected") : "Plugged in, not connected");
+      const state = l.mesh === "meshcore_repeater" && l.state !== "flashing" ? "A MeshCore repeater. It works on its own, so the kit does not use it" : l.mesh === "meshcore_phone" && l.state !== "flashing" ? "Set up for a phone, so the kit cannot use it" : other && l.state !== "flashing" ? "The kit cannot use this radio’s firmware" : l.mesh && l.silent && !["connected", "flashing", "held", "away"].includes(l.state) ? "Not answering. The phone version of MeshCore does not work by USB" : LINK[l.state] || (l.state === "away" ? "Not plugged in" : l.kind === "bt" && !data.air.bluetooth ? "Bluetooth is off" : l.kind !== "usb" ? (l.auto && data.radio_auto ? "Not connected. Connects when in range" : "Not connected") : "Plugged in, not connected");
       about.append(element("strong", l.name + " · " + (l.mesh === "meshcore" ? "MeshCore, " : "") + via), element("div", [l.home ? "The kit’s own radio" : "", state, l.last && l.state !== "connected" ? "last used " + l.last : ""].filter(Boolean).join(" · "), "muted"));
       const button = (text, action, question) => {
         const node = element("button", text);
@@ -242,6 +400,8 @@ function showRadios() {
   $("core-state").textContent = "Uses " + core.mhz + " MHz. Its name is part of every message it sends. Announce it so MeshCore users nearby can send it private messages." +
     (core.home ? "" : " The bot and channel links are off because this is not the kit’s own MeshCore radio.");
   if (core.connected && $("core-form").dataset.drawn !== titled) { $("core-form").dataset.drawn = titled; $("core-name").value = core.name; }
+  $("core-tune").hidden = !core.connected;
+  if (core.connected && $("core-tune").dataset.drawn !== JSON.stringify(core.tune)) { $("core-tune").dataset.drawn = JSON.stringify(core.tune); setTune(core.tune); $("tune-place").value = ""; }
   const air = data.air;
   $("air-state").textContent = air.changing === "5ghz" ? "Moving the kit’s Wi-Fi to 5 GHz. Rejoin it if this page stops responding."
     : air.changing ? "Restarting the kit’s 2.4 GHz Wi-Fi. Rejoin it if this page stops responding."
@@ -340,19 +500,33 @@ function render() {
   $("wrong-radio").hidden = !stranger;
   if (stranger) $("wrong-radio").textContent = "“" + data.radio.name + "” is connected instead of the kit’s own radio" + (data.radio.home_name ? ", “" + data.radio.home_name + "”" : "") +
     ". Messages sent here go out under its name, and the bot is off.";
-  $("unlock-box").hidden = data.full;
-  $("unlock-title").textContent = data.unlocked ? "Have a code for another channel?" : "Enter an access code to send";
+  if (admin) { $("locked-out").hidden = !data.locked_out; $("locked-out").textContent = data.locked_out === 1 ? "A device is locked out until you allow it." : data.locked_out + " devices are locked out until you allow them."; }
+  $("unlock-box").hidden = data.full && !(data.held && !data.local) && !(data.account && data.account.everything && !data.account.all); $("held").hidden = !data.held; $("unlock").hidden = data.full; if (data.full) $("unlock-title").textContent = "Access codes";
+  showKeys(); if (admin) showAccounts();
+  $("plain-box").hidden = !data.plain;
+  if (data.plain) {                                              // An unencrypted link: no codes here
+    const off = data.plain_rule === "admin"; $("unlock-box").hidden = true;
+    $("plain-text").textContent = off ? "This link is not encrypted, so access codes do not work here. Private messages and writing need the admin sign-in." : "This link is not encrypted, so others on this network could read your access code and messages.";
+    $("plain-go").href = off ? "/manager/mesh/" : "/secure/?to=/mesh/"; $("plain-go").textContent = off ? "Sign in as admin" : "Open the secure address";
+  }
+  if (!data.full) $("unlock-title").textContent = data.unlocked ? "Have a code for another channel?" : "Enter an access code to send";
   $("kit-code").hidden = !data.local;
   if (data.local) showCodes($("kit-codes"), false);
   if (admin) showCodes($("all-codes"), true);
   $("compose").hidden = !(data.unlocked && chosen && chosen.live && (data.sending || admin));
   $("about").textContent = !chosen ? "Connect a radio to begin."
+    : current === BOT ? "Commands for the kit bot and its answers, from every channel you can open. Send ? on a private channel to see what it can do."
     : chosen.conv.startsWith("dm:") ? "Private message, encrypted so only that radio can read it. Received messages say if they were not encrypted."
+    : isKits(current) ? "For the people on all linked kits. It does not go out by radio: the other kits collect it when they are in reach."
     : chosen.public ? "Public channel. Anyone nearby with a " + (isCore(current) ? "MeshCore" : "Meshtastic") + " radio can read this." : "Private channel. Only members with its key can read this.";
+  const quiet = data.notices.each[current]?.text ?? data.notices.any;          // Names a channel only when it is the open one
+  $("quiet").hidden = !quiet; if ($("quiet").textContent !== quiet) $("quiet").textContent = quiet;
+  window.kitRetune?.($("quiet-do"), data.notices.each[current]?.why ? isCore(current) ? "core" : "tastic" : "", true);
   if (data.unlocked && !data.sending && !admin) $("about").textContent += " Sending is paused by the kit operator.";
 
-  const messages = data.messages.filter(m => m.conv === current);
-  const signature = JSON.stringify([current, list, messages.map(m => [m.id, m.status])]);
+  showUrgent();
+  const messages = botPeople(data.messages.filter(m => isIn(m, current))); unreadNow = unread(list);
+  const signature = JSON.stringify([current, botWho, unreadNow, list, messages.map(m => [m.id, m.status])]);
   if (signature !== drawn) {
     const box = $("messages"), first = !drawn || JSON.parse(drawn)[0] !== current;
     const atEnd = first || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
@@ -361,13 +535,15 @@ function render() {
       const tab = element("button", c.label);
       tab.type = "button";
       tab.setAttribute("aria-pressed", c.conv === current);
+      if (unreadNow[c.conv]) { const mark = element("span", unreadNow[c.conv] > 99 ? "99+" : unreadNow[c.conv], "mesh-new"); mark.append(element("span", " new", "sr-only")); tab.append(mark); }
       tab.onclick = () => { current = c.conv; render(); };
       return tab;
     }));
     box.replaceChildren(...messages.map(m => {
       const item = element("article", undefined, "mesh-message" + (m.outgoing ? " out" : ""));
-      const info = [new Date(m.at * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"}), STATUS[m.status], m.detail].filter(Boolean).join(" · ");
+      const info = [new Date(m.at * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"}), current === BOT ? list.find(c => c.conv === m.conv)?.label || (m.conv.startsWith("dm:") ? "✉ Direct message" : m.conv.slice(4)) : "", STATUS[m.status], m.detail].filter(Boolean).join(" · ");
       if (!m.outgoing) item.append(element("strong", m.name));
+      else if (m.talk) item.append(element("strong", "Kit bot"));
       item.append(element("p", m.body), element("small", info));
       if (admin) {
         const remove = element("button", "Delete");
@@ -395,8 +571,9 @@ function render() {
   }));
   if (admin) {
     $("code-state").textContent = "Each private channel has its own code, which opens only that channel. “Everything” opens all of them and direct messages, so keep it for yourself. Codes work on this website only: anyone with a channel’s QR code can still use it on their own radio.";
+    for (const box of $("bot-show").querySelectorAll("input")) box.checked = data.bot_show[box.value];
     $("toggle-send").textContent = data.sending ? "Pause guest sending" : "Resume guest sending";
-    const select = $("share-channel"), options = data.channels.filter(c => !c.public);
+    const select = $("share-channel"), options = data.channels.filter(c => !c.public && c.net !== "kits");
     if (select.dataset.list !== JSON.stringify(options)) {
       select.dataset.list = JSON.stringify(options);
       select.replaceChildren(...options.map(c => new Option(c.name, c.conv)));
@@ -408,8 +585,7 @@ function render() {
       : !data.paired && data.radio.via !== "usb" ? "“" + data.radio.name + "” does not have " + names + " yet. Plug it in by USB to add it, which keeps the keys off the air."
       : !data.paired ? "“" + data.radio.name + "” does not have " + names + " yet. Pairing adds it and keeps the radio’s other channels."
       : stranger ? "“" + data.radio.name + "” is paired and has " + names + ". Connect the kit’s own radio again."
-      : "Unplug the kit’s radio and plug in the one you want to pair. Pairing gives it " + names + ". You can also share the QR code.";
-    $("pair").hidden = !here || !data.saved.length || data.paired || data.radio.via !== "usb";
+      : "Unplug the kit’s radio and plug in the one you want to set up. You can then choose which channels it gets: " + names + ". You can also share the QR code.";
     $("make-home").hidden = !stranger || !data.saved.length || (data.radio.via !== "usb" && !data.paired);
     showRadios();
     showBridge();
@@ -422,7 +598,13 @@ function render() {
       : alerts.until ? "Muted until " + new Date(alerts.until * 1000).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}) + "." : "Muted until you unmute.";
     $("alert-hour").hidden = alerts.muted; $("alert-mute").textContent = alerts.muted ? "Unmute" : "Mute";
     $("alert-test").disabled = !alerts.ready;
-    const rows = [...alerts.channels.map(c => [c.key, c.name + (c.public ? " (public)" : ""), c.on]), ["sound", "Play a sound", alerts.sound], ["hide", "Hide message text", alerts.hide]];
+    if (document.activeElement !== $("alert-rest")) $("alert-rest").value = alerts.rest;
+    const screen = [["radio", "Keep it on while its page plays the radio"], ["video", "Keep it on while its page plays TV or a video"], ["live", "Keep it on for live pages: the map, radio, clock, and Kit health"], ["wake", "Wake it for a new alert"], ["start", "Turn it on when the kit starts. Otherwise it waits for a touch"]];
+    if ($("alert-screen").dataset.drawn !== JSON.stringify(alerts.screen)) {
+      $("alert-screen").dataset.drawn = JSON.stringify(alerts.screen);
+      $("alert-screen").replaceChildren(...screen.map(([key, text]) => { const label = element("label"), box = element("input"); box.type = "checkbox"; box.value = "screen:" + key; box.checked = alerts.screen[key]; label.append(box, " " + text); return label; }));
+    }
+    const rows = [...alerts.channels.map(c => [c.key, c.name + (c.public ? " (public)" : ""), c.on]), ["sound", "Play a sound", alerts.sound], ["hide", "Hide message text", alerts.hide], ["full", "Open the kit’s page full screen when the kit starts", alerts.full]];
     const signature = JSON.stringify(rows);
     if ($("alert-list").dataset.drawn !== signature) {
       $("alert-list").dataset.drawn = signature;
@@ -436,15 +618,29 @@ function render() {
     const track = data.track, place = $("track-conv");
     const places = [["off", "Off"], ...data.channels.filter(c => c.net === "tastic").map(c => [c.conv, c.name + (c.public ? " (public, approximate)" : " (exact)")])];
     if (track.share !== "off" && !places.some(p => p[0] === track.share)) places.push([track.share, track.share.slice(4)]);
-    const trackDrawn = JSON.stringify([places, track.share, track.every]);
+    const trackDrawn = JSON.stringify([places, track.share, track.every, data.setup.main]);
     if (place.dataset.drawn !== trackDrawn) {                       // Leaves an unsaved choice alone
       place.dataset.drawn = trackDrawn;
       place.replaceChildren(...places.map(([conv, name]) => new Option(name, conv)));
-      place.value = track.share; $("track-every").value = track.every;
+      place.value = track.share;
+      if (!track.set && data.setup.main && places.some(p => p[0] === "prv:" + data.setup.main)) place.value = "prv:" + data.setup.main;      // Suggested, not saved yet
+      $("track-every").value = track.every;
     }
-    $("track-state").textContent = track.share === "off" ? "The kit is not sharing its location." + (track.fix ? "" : " Its GPS has no fix right now.")
+    $("track-state").textContent = track.share === "off" ? "The kit is not sharing its location" + (track.set || place.value === "off" ? "." : " yet. Select Save to share it on " + data.setup.main + ".") + (track.fix ? "" : " Its GPS has no fix right now.")
       : [track.note || "Sharing.", track.last ? "Last sent " + ago(track.last) + "." : ""].filter(Boolean).join(" ");
     $("track-radio").hidden = track.share === "off" || !track.other;
+    const asks = track.ask, asksDrawn = JSON.stringify([asks.every, asks.radios.map(r => [r.id, r.name, r.on])]);
+    if ($("ask-radios").dataset.drawn !== asksDrawn) {              // Leaves an unsaved choice alone
+      $("ask-radios").dataset.drawn = asksDrawn; $("ask-every").value = asks.every; $("ask-none").hidden = asks.radios.length > 0;
+      $("ask-radios").replaceChildren(...asks.radios.map(r => {
+        const label = element("label"), box = element("input");
+        box.type = "checkbox"; box.value = r.id; box.checked = r.on; label.append(box, " " + r.name);
+        return label;
+      }));
+    }
+    const asking = asks.radios.filter(r => r.on);
+    $("ask-state").textContent = !asking.length ? "The kit does not ask by itself."
+      : asking.map(r => r.name + ": " + (r.place ? "location from " + ago(r.place) : "no location yet") + (r.asked ? ", asked " + ago(r.asked) : "") + ".").join(" ");
     $("bot-state").textContent = !data.bot ? "The bot is off." : data.bot_public ? "Answering everyone: private channels, the public channel and direct messages."
       : "Answering on private channels only.";
     $("toggle-public").textContent = data.bot_public ? "Stop public access" : "Allow public access";
@@ -478,18 +674,18 @@ $("compose").onsubmit = async event => {
   $("send").disabled = true;
   act(async () => {
     window.kitSending = true;
-    try { window.kitSent?.((await post(base + "send", {conv:current, author:$("author").value, text:$("text").value})).id); }
+    try { window.kitSent?.((await post(base + "send", {conv:current, author:$("author").value, text:written()})).id); }
     finally { window.kitSending = false; }
     try { localStorage.setItem("kit-mesh-name", $("author").value); } catch {}
-    $("text").value = "";
+    $("text").value = ""; $("important").checked = false;
   });
 };
+$("important").onchange = count;
 const NAME_WHY = "Every radio in range sees this name and may keep it, along with the old one. Do not use your own name, a call sign, or a place if you want to stay anonymous.";
 if (admin) {
   $("toggle-send").onclick = async () => (data.sending || await ask({title:"Let guests send by radio again?", yes:"Resume sending", why:"Everyone with an access code will be able to make the kit send. " + HEARD})) && act(() => post(base + "sending"));
   $("add-channel").onsubmit = event => { event.preventDefault(); act(async () => { await post(base + "channel", {name:$("channel-name").value, net:$("channel-net").value}); $("channel-name").value = ""; notice("Channel created, with its own access code. Use Show QR code to invite people with their own radio."); }); };
   $("share").onclick = async () => { if (!await ask({title:"Show the QR code for " + $("share-channel").selectedOptions[0]?.textContent + "?", yes:"Show QR code", why:"The QR code holds the channel’s key. Anyone who scans or photographs the screen can read and write on the channel from then on, and you cannot remove them. The only way back is a new channel. Check who can see the screen."})) return; $("share-qr").src = base + "qr.svg?conv=" + encodeURIComponent($("share-channel").value); $("share-box").hidden = false; };
-  $("pair").onclick = async () => await ask({title:"Give " + data.radio.name + " the private channels?", yes:"Copy channels", why:"This copies the key of every private channel to the radio. Whoever holds the radio can read and write on all of them, even away from the kit. If it is lost or stolen, you need new channels."}) && act(async () => { await post(base + "pair", {id:data.radio.id}); notice("Paired. A new radio may restart once."); });
   $("make-home").onclick = async () => await ask({title:"Make " + data.radio.name + " the kit’s own radio?", yes:"Use this radio", why:"The kit takes its private channels and settings from its own radio. If this radio belongs to someone else, they hold the same keys as the kit."}) && act(() => post(base + "home", {id:data.radio.id}));
   const radioAct = (action, key = "") => act(() => post(base + "radio", {action, key}));
   $("air-wifi").onclick = async () => await ask({title:"Set up a radio on the kit’s Wi-Fi?", about:data.air.bluetooth ? "" : MOVE_NOTE + "\nThis lasts only until the radio is set up, or 10 minutes.", yes:"Start", why:WIFI_WHY + " " + WIFI_NOTE}) && radioAct("air_wifi");
@@ -500,22 +696,30 @@ if (admin) {
   $("bt-pin-form").onsubmit = event => { event.preventDefault(); radioAct("pin", $("bt-pin").value); };
   $("radio-auto").onchange = () => act(() => post(base + "option", {name:"radio_auto"}));
   $("radio-new").onchange = async () => { if ($("radio-new").checked && !await ask({title:"Connect to new radios without asking?", yes:"Turn on", why:"Anyone who can reach the kit’s USB ports could plug in a radio, and the kit would start using it. Leave this off if strangers can get to the kit."})) { $("radio-new").checked = false; return; } act(() => post(base + "option", {name:"radio_new"})); };
+  $("bot-show").onchange = event => {
+    act(() => post(base + "option", {name:"bot_" + event.target.value}));
+  };
   $("toggle-bot").onclick = async () => (data.bot || await ask({title:"Turn on the kit bot?", yes:"Turn on", why:"The bot answers by radio on its own, which tells people the kit is here and switched on. " + HEARD})) && act(() => post(base + "option", {name:"bot"}));
   const setAlert = (key, value) => act(() => post(base + "alerts", {key, value}));
+  $("account-who").onchange = showAccounts;
   $("alert-hour").onclick = () => setAlert("mute", 60);
   $("alert-mute").onclick = () => setAlert("mute", data.alerts.muted ? 0 : -1);
   $("alert-test").onclick = () => setAlert("test", true);
+  $("forget").onclick = () => act(async () => { await post("/mesh/forget", {}); notice("Logged out. Private channels need their access code again."); });
+  $("alert-rest").onchange = event => { setAlert("rest", Number(event.target.value)); event.target.blur(); };
+  $("alert-screen").onchange = event => setAlert(event.target.value, event.target.checked);
   $("alert-list").onchange = event => setAlert(event.target.value, event.target.checked);
   $("app-add").onsubmit = async event => { event.preventDefault(); if (await ask({title:"Offer this app to guests?", yes:"Add app", why:APP_WHY + ($("app-sum").value.trim() ? "" : " You did not enter a checksum, so the kit cannot tell whether the file was changed.")})) uploadApp(); };
   $("app-job-ok").onclick = () => act(() => post(base + "apps", {action:"dismiss"}));
-  $("flash-kind").onchange = () => showFlash();
+  $("flash-kind").onchange = () => render();
   $("flash-ok").onclick = () => act(() => post(base + "flash", {action:"dismiss"}));
   $("flash-form").onsubmit = async event => {
     event.preventDefault();
     const text = id => $(id).selectedOptions[0]?.textContent, keep = $("flash-backup").checked;
-    if (await ask({title:"Set up this radio with " + text("flash-kind") + "?", about:"Only for a Heltec V4 with its standard small screen and its antenna attached. Other boards will not work with this firmware.\nThis erases “" + text("flash-radio") + "”." + (keep ? " A copy is saved first, so you can put it back later." : ""), yes:"Erase and set up",
+    if (await ask({title:"Set up this radio with " + text("flash-kind") + "?", about:"Only for a Heltec V4 with its standard small screen and its antenna attached. Other boards will not work with this firmware.\nThis erases “" + text("flash-radio") + "”." + (keep ? " A copy is saved first, so you can put it back later." : "") + kitNewRadio.text(), yes:"Erase and set up",
       why:(keep ? "Its name, channels and keys are erased. The saved copy on the kit holds those keys too." : "NO COPY IS SAVED, so its name, channels and keys are lost for good.") + " Afterward it sends its new name to every radio in range."})) act(async () => {
-      await post(base + "flash", {action:"start", key:$("flash-radio").value, kind:$("flash-kind").value, region:$("flash-region").value, name:$("flash-name").value.trim(), backup:keep});
+      await post(base + "flash", {action:"start", key:$("flash-radio").value, kind:$("flash-kind").value, region:$("flash-region").value, name:$("flash-name").value.trim(), backup:keep, ...($("flash-secret-row").hidden ? {} : {secret:$("flash-secret").value}), ...kitNewRadio.read()});
+      $("flash-secret").value = "";
       $("flash-name").value = "";
     });
   };
@@ -528,6 +732,13 @@ if (admin) {
     });
   };
   $("core-form").onsubmit = async event => { event.preventDefault(); if (await ask({title:"Rename " + data.core.name + " to " + $("core-name").value.trim() + "?", yes:"Rename", why:NAME_WHY})) act(async () => { await post(base + "core", {action:"rename", name:$("core-name").value}); notice("Renamed."); }); };
+  $("tune-place").onchange = () => { const pick = $("tune-place").selectedOptions[0].dataset.tune; if (pick) setTune(JSON.parse(pick)); };
+  $("core-tune").onsubmit = async event => {
+    event.preventDefault();
+    const [mhz, khz, sf, cr] = ["mhz", "khz", "sf", "cr"].map(k => Number($("tune-" + k).value));
+    if (await ask({title:"Change " + data.core.name + " to " + mhz + " MHz?", about:"Bandwidth " + khz + " kHz, spreading factor " + sf + ", coding rate 4/" + cr + ".", yes:"Change frequency", why:"The kit then no longer hears MeshCore radios on the old settings, including repeaters and your own group, until they change too. Use only frequencies that are allowed where you are."}))
+      act(async () => { await post(base + "core", {action:"tune", mhz, khz, sf, cr}); notice("Changed. Only MeshCore radios with the same settings can hear the kit now."); });
+  };
   $("core-announce").onclick = async () => await ask({title:"Announce " + data.core.name + "?", yes:"Announce", why:"This tells every MeshCore radio in range, and any that pass it on, that the kit is here and what it is called. " + HEARD}) && act(async () => { await post(base + "core", {action:"announce"}); notice("Announced. MeshCore radios in range now know this radio."); });
   $("core-home").onclick = async () => await ask({title:"Make " + data.core.name + " the kit’s own MeshCore radio?", yes:"Use this radio", why:"The kit will use this radio’s identity and channels. If it belongs to someone else, they hold the same keys as the kit."}) && act(() => post(base + "core", {action:"home", key:data.core.id}));
   $("bridge-tastic").onchange = $("bridge-core").onchange = bridgeAbout;
@@ -542,12 +753,20 @@ if (admin) {
   };
   $("track-form").onsubmit = async event => {
     event.preventDefault();
-    const conv = $("track-conv").value, name = $("track-conv").selectedOptions[0].textContent.replace(/ \(.*/, ""), open = conv.startsWith("pub:");
-    if (conv !== "off" && conv !== data.track.share && !await ask({title:"Share the kit’s location on " + name + "?", about:"Location sharing is turned off on the radio’s other channels.", yes:"Share location",
-      why:(open ? "Anyone in radio range can see where the kit is, within about 1.5 km (1 mile)." : "Everyone on that channel can see exactly where the kit is.") + " Other people’s radios keep positions they have already received, even after you turn this off."})) return;
-    act(() => post(base + "track", {action:"share", conv, every:Number($("track-every").value)}));
+    const conv = $("track-conv").value;
+    const more = conv === "off" ? [] : kitTrackMore(), added = [conv, ...more].filter(c => c !== "off" && c !== data.track.share && !data.track.more.includes(c)), open = added.some(c => c.startsWith("pub:"));
+    if (added.length && !await ask({title:"Share the kit’s location on " + (added.length > 1 ? added.length + " channels" : added[0].slice(4)) + "?", about:"Location sharing is turned off on the radio’s channels that you did not choose.", yes:"Share location",
+      why:(open ? "Anyone in radio range can see where the kit is, within about 1.5 km (1 mile)." : "Everyone on " + (added.length > 1 ? "those channels" : "that channel") + " can see exactly where the kit is.") + " Other people’s radios keep positions they have already received, even after you turn this off."})) return;
+    act(() => post(base + "track", {action:"share", conv, more, every:Number($("track-every").value)}).then(kitTrackSaved));
   };
   $("track-radio").onclick = async () => await ask({title:"Share the kit’s location through " + data.radio.name + "?", about:"This changes which of its channels carry its location.", yes:"Share location", why:"Everyone on the chosen channel can see where the kit is. The radio keeps this setting when you use it elsewhere, so it will then share its own location there."}) && act(() => post(base + "track", {action:"radio", id:data.radio.id}));
+  $("ask-form").onsubmit = async event => {
+    event.preventDefault();
+    const nodes = [...document.querySelectorAll("#ask-radios input:checked")].map(b => b.value), was = data.track.ask.radios.filter(r => r.on).map(r => r.id), added = nodes.filter(n => !was.includes(n));
+    if (added.length && !await ask({title:"Let the kit ask by itself?", about:"The kit asks " + (nodes.length > 1 ? "these radios" : "this radio") + " whenever the last location is older than the time you chose.", yes:"Start asking",
+      why:"Each question makes the kit and the other radio transmit, and people nearby can detect that. Everyone with that channel’s access code sees the locations on the map."})) return;
+    act(async () => { await post(base + "track", {action:"ask", nodes, every:Number($("ask-every").value)}); notice(nodes.length ? "Saved. The kit now asks by itself." : "Saved. The kit does not ask by itself."); });
+  };
   $("track-clear").onclick = () => confirm("Delete every radio position saved on the kit? This cannot be undone. New positions will still appear.") && act(async () => { await post(base + "track", {action:"clear"}); notice("Location history cleared."); });
   $("toggle-public").onclick = async () => (data.bot_public || await ask({title:"Let anyone nearby use the bot?", yes:"Allow", why:"Strangers in range will be able to make the kit answer, on the public channel and by direct message. That shows them the kit is here. " + HEARD})) && act(() => post(base + "option", {name:"bot_public"}));
   $("toggle-where").onclick = async () => (data.where || await ask({title:"Let the bot say where the kit is?", yes:"Allow", why:"Anyone on your private channels can ask for the kit’s exact location at any time, and you are not asked each time."})) && act(() => post(base + "option", {name:"bot_where"}));

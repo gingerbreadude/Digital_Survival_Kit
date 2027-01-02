@@ -1,5 +1,34 @@
 # Changelog
 
+## Accounts, backups, a new radio page, and remote radio settings — 2027-01-01
+
+Messages add-on:
+
+- **Accounts.** Each person can have their own sign-in with the permissions you choose. New accounts start with the basic ones. There is a lockout after wrong passwords and a log of sign-ins. The administrator name and password from the bootstrap keep working.
+- **New radio page**, with a scanner, recordings, weather radio alerts (SAME codes), a waterfall, and a button to switch the receiver between the radio page and LoRa. It replaces the page of the bootstrap. Your stations and recordings stay.
+- **Manage other Meshtastic radios by radio**, without plugging them in: their name, role, location settings, channels and LoRa speed, moving several to a new speed together, and erasing one. This is off for each radio until you allow it. Changes that could cut a radio off ask you to type its name first, because Meshtastic cannot undo them by itself.
+- **Backup, updates & power**: backups of the configuration to a USB drive or network share, a clone of the whole kit, updates with a way back, restart and shutdown.
+- **Low power mode**, and settings for the fan, battery meter, and GPS pins.
+- **Clock**: clearer pages, a full-screen clock, a choice of time source, and time for other devices over NTP.
+- **Uploads**: videos, maps, library archives, and files. Shared files, places, and routes are open to everyone on the kit.
+- **TV** from an HDHomeRun tuner or an M3U list, **linked kits** (experimental), map layers, and color themes.
+- **Audit log**: who changed what, who signed in, and which codes were wrong, with filters, a chart, and a spreadsheet file. It never records codes, passwords, keys, or message text.
+- **Files from other people.** An admin can let people send in files, and looks at each one before it is shared. This is off at first.
+- **Recovery**: a restore that was cut off now leaves a clear warning with steps, the last restore can be undone, and the kit checks that its services came back. One earlier backup is kept when there is room.
+- Kit Administration has a better search, foldable groups, and a short status summary.
+- Equal packet numbers from two radios no longer hide a message, a new Wikipedia search forgets the last one, and important messages report more truthfully what became of them.
+- **Linked kits** join two messages only with proof: the ID of the radio and the packet number, or for MeshCore the exact time, name, and words. A name alone proves nothing, so two people called John who both write "Safe" stay two. When a kit is not sure, it shows both. With an older version on one of the kits, some MeshCore messages can appear twice.
+- A kit that starts from a copied drive, or from a backup on another Pi, gets its own identity for linked kits. Important messages always ring, also when many arrive at once after a time apart.
+- Printable [plans for tests on real hardware](docs/validation/index.html): recovery, radios and several kits, endurance and power, with a worksheet.
+- A restore refuses a backup with a damaged database before it changes anything, and names what it could not put back. Maps and videos from a full backup are not called complete when its list of checksums is damaged or cut short.
+- One damaged important message on the drive no longer stops the others, and people are told about it.
+- Radio health and history, a survey of LoRa activity, and search and subtabs in Manage Messages.
+- The guide covers all of this, and how to trust the kit's certificate.
+
+SDR listening add-on: a live waterfall of LoRa while the kit listens. The radio page shares the receiver by itself now.
+
+The bootstrap installer is unchanged. See [validation status](docs/validation-status.md) for what was and was not tested.
+
 ## More radios, safer sharing, and a new layout — 2026-12-30
 
 Messages add-on:

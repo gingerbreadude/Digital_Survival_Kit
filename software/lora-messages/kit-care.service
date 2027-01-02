@@ -1,0 +1,8 @@
+[Unit]
+Description=Survival Kit backup, update or power job
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-care set
+TimeoutStartSec=infinity
+KillMode=process

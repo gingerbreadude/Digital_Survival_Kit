@@ -1,0 +1,125 @@
+#!/usr/bin/python3 -I
+"""Where the kit gets its time, and whether other devices may get theirs from it (NTP). Runs as root.
+
+  sudo kit-time                 what is chosen now
+  sudo kit-time auto            GPS when it has a signal, otherwise the network
+  sudo kit-time gps             only GPS
+  sudo kit-time network         only the network
+  sudo kit-time serve on|off    give the time to devices on networks where the kit is open
+The clock page asks for the same through a request file, which is checked again here. Nothing in chrony's own files is changed: the choice is
+handed to chrony each time it starts."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+STATE = Path(os.environ.get("KIT_TIME_STATE", "/var/lib/kit-time/state.json"))
+REQUEST = Path(os.environ.get("KIT_TIME_REQUEST", "/run/kit-mesh/time-request.json"))
+CHRONYC = os.environ.get("KIT_TIME_CHRONYC", "/usr/bin/chronyc").split()
+GPS = ("GNSS", "PPS")                                     # The names of the satellite receiver in chrony: the time, and the exact start of each second
+OPTIONS = {"auto": ("-noselect", "-require", "-trust", "-prefer"), "gps": ("-noselect", "+require", "+trust", "+prefer"), "network": ("+noselect", "-require", "-trust", "-prefer")}
+# Only private addresses, and only on networks where the kit is open: kit-network drops everything else before it gets here
+LOCAL = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10")
+USUAL = {"source": "auto", "serve": True}
+
+
+def chrony(*words):
+    try:
+        return subprocess.run([*CHRONYC, "-n", *words], capture_output=True, text=True, timeout=5, env={"LC_ALL": "C.UTF-8", "PATH": "/usr/bin:/bin"})
+    except (OSError, subprocess.SubprocessError) as error:
+        return subprocess.CompletedProcess(words, 1, "", type(error).__name__)
+
+
+def load():
+    try:
+        state = json.loads(STATE.read_text())
+        return {"source": state["source"] if state.get("source") in OPTIONS else "auto", "serve": state.get("serve") is not False}
+    except (OSError, ValueError, AttributeError, KeyError):
+        return dict(USUAL)
+
+
+def save(state):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    draft = STATE.with_suffix(".new")
+    draft.write_text(json.dumps(state))
+    draft.chmod(0o644)
+    draft.replace(STATE)
+
+
+def receivers():
+    """The satellite sources that chrony has, or None if chrony does not answer."""
+    for _ in range(10):                                   # It may have started just now
+        said = chrony("-c", "sources")
+        if not said.returncode:
+            return [row[2] for row in (line.split(",") for line in said.stdout.splitlines()) if len(row) > 2 and row[0] == "#" and row[2] in GPS]
+        time.sleep(.5)
+    return None
+
+
+def apply(state):
+    """Tells chrony, which goes on running. Returns what went wrong, or nothing."""
+    have = receivers()
+    if have is None:
+        return "The time service does not answer."
+    if state["source"] == "gps" and not have:
+        return "This kit has no satellite receiver that gives it the time."
+    for name in have:
+        for option in OPTIONS[state["source"]]:
+            said = chrony("selectopts", name, option)
+            if said.returncode:
+                return "The time service refused: " + (said.stdout + said.stderr).strip()[:200]
+    for net in LOCAL:
+        said = chrony("allow" if state["serve"] else "deny", net)
+        if said.returncode and not (":" in net):          # Kits without IPv6 still give the time
+            return "The time service refused: " + (said.stdout + said.stderr).strip()[:200]
+    return ""
+
+
+def choose(**wanted):
+    old = load()
+    new = {**old, **wanted}
+    trouble = apply(new)
+    if trouble:
+        apply(old)
+        sys.exit(trouble)
+    save(new)
+
+
+def main():
+    words = sys.argv[1:]
+    if words == ["apply"]:                                # When chrony has started
+        trouble = apply(load())
+        sys.exit(trouble or 0)
+    if not words:
+        state = load()
+        print({"auto": "Time: GPS when it has a signal, otherwise the network", "gps": "Time: only GPS", "network": "Time: only the network"}[state["source"]])
+        print("Other devices: " + ("may get the time from this kit, where it is open" if state["serve"] else "cannot get the time from this kit"))
+        return
+    if os.geteuid() and "KIT_TIME_STATE" not in os.environ:
+        sys.exit("Run with sudo.")
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    with open(STATE.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if words == ["set"]:
+            try:
+                if REQUEST.is_symlink() or REQUEST.stat().st_size > 1000:
+                    raise ValueError
+                asked = json.loads(REQUEST.read_text())
+                wanted = {k: asked[k] for k in ("source", "serve") if k in asked}
+            except (OSError, ValueError, TypeError):
+                sys.exit("There is no valid request.")
+            if not wanted or wanted.get("source", "auto") not in OPTIONS or type(wanted.get("serve", True)) is not bool:
+                sys.exit("That choice is not valid.")
+            choose(**wanted)
+        elif len(words) == 1 and words[0] in OPTIONS:
+            choose(source=words[0])
+        elif len(words) == 2 and words[0] == "serve" and words[1] in ("on", "off"):
+            choose(serve=words[1] == "on")
+        else:
+            sys.exit(__doc__.split("\n\n")[1].split("\nThe clock")[0])
+
+
+main()

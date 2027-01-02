@@ -1,0 +1,168 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+usage() {
+    echo 'Usage: sudo kit-backup create critical|full DESTINATION_DIRECTORY'
+    echo '       sudo kit-backup verify ARCHIVE.tar.zst'
+    echo '       sudo kit-backup restore ARCHIVE.tar.zst EMPTY_STAGING_DIRECTORY'
+}
+RADIO=$(systemctl show -p WorkingDirectory --value survival-kit-radio 2>/dev/null || true); RADIO=${RADIO:-/home/kit-admin/sdr-interface}      # The radio page, in the home folder of the kit's main account
+HOME_OF=$(dirname -- "$RADIO"); [[ $HOME_OF == /home/* ]] || HOME_OF=""
+[[ $EUID == 0 ]] || die "Run this tool with sudo."
+command -v zstd >/dev/null || die "zstd is required."
+exec 9>/run/lock/kit-backup.lock
+flock -n 9 || die "Another backup or restore is running."
+
+verify() {
+    local archive=$1 directory name expected actual
+    directory=$(dirname -- "$archive")
+    name=$(basename -- "$archive")
+    [[ $name =~ ^survival-kit-(critical|full)-[0-9TZ-]+\.tar\.zst$ ]] || die "Unexpected archive filename."
+    [[ -f $archive && -f $archive.sha256 ]] || die "Archive and matching SHA-256 file are both required."
+    read -r expected _ < "$archive.sha256"
+    [[ $expected =~ ^[0-9a-f]{64}$ ]] || die "Invalid SHA-256 file."
+    actual=$(sha256sum -- "$archive")
+    [[ ${actual%% *} == "$expected" ]] || die "Backup checksum mismatch."
+    tar --zstd -tf "$archive" >/dev/null
+    printf 'Verified %s\n' "$directory/$name"
+}
+
+create() (
+    local mode=$1 destination=$2 stamp name temporary inventory free_bytes required path
+    [[ $mode == critical || $mode == full ]] || die "Choose critical or full."
+    destination=$(realpath -e -- "$destination")
+    [[ -d $destination ]] || die "Choose an existing backup destination directory."
+    case "$destination/" in
+        "$RADIO"/*|/var/www/survival-kit/*|/srv/kiwix/*|/var/cache/kit-map-public/*)
+            die "Choose a destination outside the kit data directories."
+            ;;
+    esac
+    if [[ $mode == full ]]; then
+        if systemctl is-active --quiet kit-world-map.service ||
+            [[ -e /srv/kiwix/zim/managed/.download.zim.part ]] ||
+            compgen -G '/var/cache/kit-map-public/.work/*.pmtiles' >/dev/null; then
+            die "Wait for map and library downloads before making a full backup."
+        fi
+        required=$(du -sb /srv/kiwix $(ls -d /srv/kit-files 2>/dev/null) /var/www/survival-kit /var/cache/kit-map-public $(ls -d /srv/kit-videos 2>/dev/null) "$RADIO" |
+            awk '{total += $1} END {printf "%.0f", total + 1073741824}')
+        free_bytes=$(df -B1 --output=avail -- "$destination" | tail -1 | tr -d ' ')
+        (( free_bytes >= required )) || die "The destination lacks space for a full kit data backup."
+    fi
+
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    name="survival-kit-$mode-$stamp.tar.zst"
+    [[ ! -e $destination/$name && ! -e $destination/$name.sha256 ]] || die "That backup name already exists."
+    temporary=$(mktemp -d "$destination/.kit-backup.XXXXXXXX")
+    inventory=$(mktemp -d /run/kit-backup.XXXXXXXX)
+    local restart_video=false restart_maps=false restart_library=false
+    local snapshot; snapshot=$(mktemp -d /var/backups/.kit-snapshot.XXXXXXXX)      # Messages, sign-ins and the other services' own data
+    trap 'if $restart_maps; then systemctl start kit-map-admin.service; fi; if $restart_library; then systemctl start kiwix.service; fi; if $restart_video; then systemctl start kit-video.service; fi; rm -f -- "$temporary/$name" "$temporary/$name.sha256" "$inventory/manifest.txt" "$inventory/packages.tsv" "$inventory/partition-layout.txt" "$inventory/authorized_keys" "$inventory/board.sqlite3" "$inventory/video-library.sqlite3"; rmdir -- "$temporary" "$inventory" 2>/dev/null || true; rm -rf -- "$snapshot"' EXIT
+    if [[ $mode == full ]]; then
+        if systemctl is-active --quiet kit-map-admin.service; then restart_maps=true; systemctl stop kit-map-admin.service; fi
+        if systemctl is-active --quiet kiwix.service; then restart_library=true; systemctl stop kiwix.service; fi
+    fi
+    if [[ $mode == full ]] && systemctl is-active --quiet kit-video.service; then
+        restart_video=true
+        systemctl stop kit-video.service
+    fi
+
+    local paths=(
+        etc/nginx etc/NetworkManager etc/systemd/system etc/udev/rules.d etc/chrony
+        etc/default/gpsd etc/ssh etc/hosts etc/hostname etc/fstab etc/avahi etc/dnsmasq.d
+        etc/sudoers.d etc/systemd/network etc/modprobe.d etc/modules-load.d
+        boot/firmware/config.txt boot/firmware/cmdline.txt
+        usr/local/bin usr/local/sbin usr/local/lib/kit-gps
+        etc/kit-mesh etc/ntfy etc/polkit-1/rules.d etc/xdg/autostart etc/systemd/user opt/kit-mesh
+        var/lib/kiwix-manager var/lib/kit-map-admin var/lib/kit-downloads var/cache/kit-map-public/regions var/www/survival-kit
+        "${RADIO#/}"
+    )
+    local excludes=(
+        '--exclude=*/__pycache__' '--exclude=opt/kit-mesh/venv' '--exclude=opt/kit-mesh/apps' '--exclude=opt/kit-mesh/firmware' '--exclude=home/*/kit-mesh/apps' '--exclude=home/*/kit-mesh/firmware' '--exclude=home/*/kit-mesh/pkgs' '--exclude=home/*/kit-mesh/wheels' '--exclude=*/radio-iq.sock'
+        '--exclude=var/cache/kit-map-public/.work'
+        '--exclude=srv/kiwix/zim/managed/.download.zim.part'
+        '--exclude=srv/kit-videos/.pending-*'
+        '--exclude=*/.adding-*'
+        '--exclude=srv/kiwix/zim/managed/.jobs'
+        '--exclude=var/cache/kit-map-public/regions/.pending-*'
+        '--exclude=var/cache/kit-map-public/regions/.topo-*'
+        '--exclude=*/download-jobs.sqlite3*'
+    )
+    if [[ $mode == critical ]]; then
+        excludes+=('--exclude=*.pmtiles' '--exclude=*.zim' '--exclude=var/www/survival-kit/topo/*.pdf' '--exclude=var/cache/kit-map-public/regions/*/*.pdf')
+        paths+=(var/cache/kit-map-public/shared)      # Uploaded places and routes
+    else
+        paths+=(srv/kiwix var/cache/kit-map-public srv/kit-videos srv/kit-files)
+        local full_paths=()
+        for path in "${paths[@]}"; do [[ $path == var/cache/kit-map-public/regions ]] || full_paths+=("$path"); done
+        paths=("${full_paths[@]}")
+    fi
+    if [[ -r /opt/kit-mesh/source ]] && path=$(</opt/kit-mesh/source) && [[ -f $path/install.sh ]]; then paths+=("${path#/}"); fi      # The installer that rebuilds the kit's pages
+    if command -v kit-care >/dev/null; then kit-care snapshot "$snapshot" || die "The kit's own data could not be copied."; fi
+    local states=(); [[ ! -d $snapshot/var ]] || states=(-C "$snapshot" var)
+    local existing=()
+    for path in "${paths[@]}"; do [[ ! -e /$path ]] || existing+=("$path"); done
+    printf 'Mode: %s\nCreated: %s\nHostname: %s\nArchitecture: %s\nFile-level kit data backup.\n' \
+        "$mode" "$stamp" "$(hostname)" "$(uname -m)" > "$inventory/manifest.txt"
+    dpkg-query -W -f='${binary:Package}\t${Version}\n' > "$inventory/packages.tsv"
+    lsblk -o NAME,SIZE,FSTYPE,PARTUUID,MOUNTPOINTS > "$inventory/partition-layout.txt"
+    if [[ -n $HOME_OF && -f $HOME_OF/.ssh/authorized_keys ]]; then
+        cp -- "$HOME_OF/.ssh/authorized_keys" "$inventory/authorized_keys"
+    else
+        touch "$inventory/authorized_keys"
+    fi
+
+    local metadata=(manifest.txt packages.tsv partition-layout.txt authorized_keys)
+    if [[ -f /var/lib/kit-video/library.sqlite3 ]]; then
+        python3 - "$inventory/video-library.sqlite3" "$mode" <<'PY'
+import sqlite3
+import sys
+from contextlib import closing
+
+with closing(sqlite3.connect("file:/var/lib/kit-video/library.sqlite3?mode=ro", uri=True)) as source:
+    with closing(sqlite3.connect(sys.argv[1])) as destination:
+        source.backup(destination)
+PY
+        metadata+=(video-library.sqlite3)
+    fi
+    if [[ -f /var/lib/kit-board/board.sqlite3 ]]; then
+        python3 - "$inventory/board.sqlite3" <<'PY'
+import sqlite3
+import sys
+from contextlib import closing
+
+with closing(sqlite3.connect("file:/var/lib/kit-board/board.sqlite3?mode=ro", uri=True)) as source:
+    with closing(sqlite3.connect(sys.argv[1])) as destination:
+        source.backup(destination)
+PY
+        metadata+=(board.sqlite3)
+    fi
+    tar --format=pax --acls --xattrs --numeric-owner "${excludes[@]}" \
+        -C / -cf - "${existing[@]}" -C "$inventory" "${metadata[@]}" "${states[@]}" |
+        zstd -q -T2 -3 -o "$temporary/$name"
+    tar --zstd -tf "$temporary/$name" >/dev/null
+    (cd "$temporary"; sha256sum -- "$name" > "$name.sha256")
+    mv -T -- "$temporary/$name" "$destination/$name"
+    mv -T -- "$temporary/$name.sha256" "$destination/$name.sha256"
+    printf 'Backup created: %s/%s\n' "$destination" "$name"
+)
+
+restore() {
+    local archive=$1 target=$2
+    archive=$(realpath -e -- "$archive")
+    target=$(realpath -e -- "$target")
+    [[ -d $target && $target != / ]] || die "Choose an empty restore staging directory."
+    [[ -z $(find "$target" -mindepth 1 -maxdepth 1 -print -quit) ]] || die "Restore staging directory must be empty."
+    verify "$archive"
+    tar --zstd --acls --xattrs --numeric-owner --same-owner --same-permissions -xf "$archive" -C "$target"
+    printf 'Restored into staging: %s\n' "$target"
+}
+
+case "${1:-}" in
+    create) [[ $# == 3 ]] || { usage; exit 2; }; create "$2" "$3" ;;
+    verify) [[ $# == 2 ]] || { usage; exit 2; }; verify "$(realpath -e -- "$2")" ;;
+    restore) [[ $# == 3 ]] || { usage; exit 2; }; restore "$2" "$3" ;;
+    *) usage; exit 2 ;;
+esac
+

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="control-token" content="{{ token }}"><title>Survival Kit • Radio</title><link rel="stylesheet" href="static/style.css">{% for name in looks %}<link rel="stylesheet" href="static/{{ name }}">{% endfor %}<script defer src="static/app.js"></script></head>
+<body class="kit-radio-page"><main>
+<header><a class="kit-home-button" href="/">Kit Home</a><h1>Radio</h1><span id="status" class="badge">Connecting</span></header>
+<div class="radio">
+<section class="player" aria-label="Receiver">
+  <div class="now"><strong id="now-name">Connecting…</strong><span id="now-about"></span></div>
+  <div class="meter" id="meter" role="meter" aria-label="Signal" aria-valuemin="0" aria-valuemax="40" aria-valuenow="0"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><span id="meter-word"></span></div>
+  <div class="big"><button type="button" id="listen" class="primary">Listen</button><button type="button" id="stop">Turn off</button></div>
+  <form id="tune-form" class="dial"><button type="button" id="down" aria-label="Lower frequency">−</button><label><span class="sr">Frequency in MHz</span><input id="frequency" type="number" inputmode="decimal" min="0.5" max="1766" step="any" value="162.475" required></label><button type="button" id="up" aria-label="Higher frequency">+</button><button type="submit" id="tune">Tune</button>
+    <label class="mode"><span class="sr">Kind of signal</span><select id="mode"><option value="fm">Narrow FM: two-way, weather</option><option value="wbfm">Broadcast FM</option><option value="am">AM: aircraft, shortwave</option><option value="usb">Upper sideband</option><option value="lsb">Lower sideband</option></select></label></form>
+  <div class="big"><button type="button" id="record">Record</button><button type="button" id="save-station">Save station</button></div>
+  <audio id="audio" controls preload="none"></audio>
+  <p id="message" role="status" aria-live="polite"></p>
+</section>
+<section class="rest">
+  <div class="tabs" role="tablist" aria-label="Radio">{% for id, name in (("stations", "Stations"), ("waterfall", "Waterfall"), ("scan", "Scan"), ("recordings", "Recordings"), ("weather", "Weather"), ("settings", "Settings")) %}<button type="button" role="tab" id="tab-{{ id }}" data-tab="{{ id }}" aria-controls="{{ id }}" aria-selected="false" tabindex="-1">{{ name }}</button>{% endfor %}</div>
+
+  <div id="stations" role="tabpanel" aria-labelledby="tab-stations" hidden>
+    <div id="station-list" class="tiles"></div>
+    <div class="row"><button type="button" id="edit-stations" hidden>Edit the list</button></div>
+  </div>
+
+  <div id="waterfall" role="tabpanel" aria-labelledby="tab-waterfall" hidden>
+    <canvas id="trace" width="512" height="90" aria-hidden="true"></canvas><canvas id="fall" width="512" height="200" role="img" aria-label="Signals around the station over time, newest at the top"></canvas>
+    <div class="scale"><span id="scale-low"></span><span id="scale-mid"></span><span id="scale-high"></span></div>
+    <div class="row"><label>Width <select id="span"><option value="50000">50 kHz</option><option value="200000" selected>200 kHz</option><option value="500000">500 kHz</option><option value="0">Everything received</option></select></label><button type="button" id="pause">Pause</button></div>
+    <p class="muted" id="fall-note">Turn on a station to see the signals around it.</p>
+  </div>
+
+  <div id="scan" role="tabpanel" aria-labelledby="tab-scan" hidden>
+    <h2>Scan saved stations</h2><p class="muted" id="scan-note">Steps through the stations you tick, and stops on one while someone is talking.</p>
+    <div id="scan-now" class="big" hidden><button type="button" id="scan-stay" class="primary">Stay here</button><button type="button" id="scan-skip">Skip</button><button type="button" id="scan-stop">End scan</button></div>
+    <form id="scan-form"><div id="scan-list" class="ticks"></div>
+      <div class="row"><label>Stay on a station <select id="scan-stayfor"><option value="0">until it goes quiet</option><option value="15">at most 15 seconds</option><option value="60">at most 1 minute</option></select></label><label>Stop on <select id="scan-level"><option value="weak">weak signals too</option><option value="normal" selected>clear signals</option><option value="strong">strong signals only</option></select></label><button type="submit" class="primary" id="scan-start">Start scanning</button></div></form>
+    <h2>Find signals in a band</h2><p class="muted">Shows what is on the air right now. Live sound stops while it looks.</p>
+    <div id="bands" class="row"></div>
+    <form id="band-form" class="row"><label>From <input id="low" type="number" inputmode="decimal" min="0.5" max="1766" step="any" value="144" required></label><label>to <input id="high" type="number" inputmode="decimal" min="0.5" max="1766" step="any" value="148" required> MHz</label><button type="submit" id="band-start">Look</button></form>
+    <progress id="sweep-bar" max="1" value="0" hidden></progress>
+    <div id="sweep" hidden><canvas id="plot" width="800" height="180" role="img" aria-label="Signal strength across the band"></canvas><div class="scale"><span id="plot-low"></span><span id="plot-at"></span><span id="plot-high"></span></div><div id="peaks" class="tiles"></div></div>
+  </div>
+
+  <div id="recordings" role="tabpanel" aria-labelledby="tab-recordings" hidden>
+    <div id="playing" hidden><strong id="playing-name"></strong><audio id="playback" controls preload="none"></audio></div>
+    <p class="muted" id="recordings-note"></p><div id="recording-list"></div>
+  </div>
+
+  <div id="weather" role="tabpanel" aria-labelledby="tab-weather" hidden>
+    <div class="row"><button type="button" id="weather-listen" class="primary">Find and play weather radio</button></div>
+    <p id="weather-state"></p><div id="alerts"></div>
+    <details id="weather-admin" hidden><summary>Alert choices</summary>
+      <label class="check"><input type="checkbox" id="watch"> <span>Wait for alerts whenever the receiver is free</span></label><p class="muted">The receiver stays silently on the weather station. It gives way when someone plays the radio or starts LoRa listening. While it waits, LoRa listening does not start by itself.</p>
+      <label>Weather station <select id="weather-station"><option value="">Not chosen</option>{% for hz in weather %}<option value="{{ hz }}">{{ "%.3f"|format(hz / 1000000) }} MHz</option>{% endfor %}</select></label> <button type="button" id="weather-find">Find the clearest</button>
+      <label class="check"><input type="checkbox" id="watches"> <span>Also show watches and statements, not only warnings</span></label>
+      <form id="places-form"><label>Only for these places, one on each line: the 6-digit SAME code, then a name. Leave it empty for all.<textarea id="places" rows="3" placeholder="048201 Harris County"></textarea></label><button type="submit">Save places</button></form>
+      <p class="muted">SAME codes cover the United States and Canada. Weekly tests are listed here but never pop up.</p>
+      <button type="button" id="weather-test">Send a test alert</button></details>
+  </div>
+
+  <div id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <h2>Reception</h2><p class="muted">These work with the next Tune, and are saved with a station.</p>
+    <div class="fields">
+      <label>Bandwidth <select id="bandwidth"><option value="default">Automatic</option>{% for w in narrow %}<option value="{{ w }}" data-group="narrow">{{ "%g"|format(w / 1000) }} kHz</option>{% endfor %}{% for w in wide %}<option value="{{ w }}" data-group="wide">{{ "%g"|format(w / 1000) }} kHz</option>{% endfor %}<option value="custom">Other…</option></select></label>
+      <label id="custom-label" hidden>Other bandwidth, kHz <input id="custom" type="number" inputmode="decimal" min="6" max="300" step="any" value="12.5"></label>
+      <label>Gain <select id="gain-mode"><option value="auto">Automatic</option><option value="manual">By hand</option></select></label>
+      <label id="gain-label" hidden>Gain, dB <input id="gain" type="number" inputmode="decimal" min="0" max="49.6" step="any" value="28"></label>
+      <label>Squelch, 0 is off <input id="squelch" type="number" inputmode="numeric" min="0" max="32768" value="0"></label>
+      <label>Frequency correction, ppm <input id="ppm" type="number" min="-200" max="200" value="0"></label></div>
+    <p class="muted" id="squelch-note"></p>
+    <div class="row"><button type="button" id="apply" class="primary">Tune with these</button><button type="button" id="squelch-set">Set squelch from the noise now</button><button type="button" id="reset">Back to automatic</button></div>
+    <h2>Signal types</h2><p class="muted">A type fills in the settings above, without changing the frequency.</p><div id="types" class="row"></div>
+    <div class="row"><button type="button" id="save-type" hidden>Save these settings as a type</button><button type="button" id="edit-types" hidden>Delete a type</button></div>
+    <h2>Who can use the controls</h2><p><span id="lock-state" class="badge">Open to everyone</span></p><p id="lock-description" class="muted"></p>
+    <div class="row" id="lock-actions" hidden><button type="button" id="admin-lock">Keep the controls for accounts</button><button type="button" id="admin-unlock" hidden>Open the controls to everyone</button><button type="button" id="admin-hold">Critical use…</button></div>
+    <p id="lock-more" class="muted" hidden>More choices are under <a href="/manager/sign-in/#controls-box">Accounts &amp; sign-ins</a>.</p>
+  </div>
+</section></div>
+<dialog id="namer"><form method="dialog"><h2 id="namer-title"></h2><label><span id="namer-label">Name</span><input id="namer-text" maxlength="80" autocomplete="off" required></label><div class="row"><button type="button" id="namer-no">Cancel</button><button type="submit" value="yes" class="primary">Save</button></div></form></dialog>
+</main></body></html>

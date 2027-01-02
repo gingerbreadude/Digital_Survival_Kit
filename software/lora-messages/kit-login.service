@@ -1,0 +1,22 @@
+[Unit]
+Description=Survival Kit sign-in for Kit Administration
+After=local-fs.target
+
+[Service]
+User=kit-login
+Group=www-data
+StateDirectory=kit-login
+StateDirectoryMode=0700
+RuntimeDirectory=kit-login
+RuntimeDirectoryMode=0755
+UMask=0077
+ExecStart=/opt/kit-mesh/venv/bin/python -B /opt/kit-mesh/kit_login.py
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

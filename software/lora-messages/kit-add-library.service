@@ -1,0 +1,32 @@
+[Unit]
+Description=Survival Kit: adds uploaded library archives
+
+[Service]
+Type=oneshot
+User=@LIBRARY@
+Group=@LIBRARY@
+SupplementaryGroups=kit-add
+ExecStart=/usr/bin/python3 -B /opt/kit-mesh/kit_add_run.py library
+RuntimeDirectory=kit-add/library
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/srv/kiwix/zim/managed
+TimeoutStartSec=infinity
+TimeoutStopSec=15
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=2G
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes

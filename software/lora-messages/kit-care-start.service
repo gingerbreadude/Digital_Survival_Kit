@@ -1,0 +1,11 @@
+[Unit]
+Description=Survival Kit check after a start
+After=nginx.service kit-mesh.service kit-login.service survival-kit-radio.service kiwix.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-care start
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

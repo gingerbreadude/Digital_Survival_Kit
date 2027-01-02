@@ -5,7 +5,7 @@ After=local-fs.target bluetooth.service
 [Service]
 User=kit-mesh
 Group=www-data
-SupplementaryGroups=dialout
+SupplementaryGroups=dialout kit-add
 StateDirectory=kit-mesh
 StateDirectoryMode=0700
 RuntimeDirectory=kit-mesh kit-mesh-desktop
@@ -18,6 +18,7 @@ RestartSec=5
 TimeoutStopSec=20
 NoNewPrivileges=yes
 ProtectSystem=strict
+ReadWritePaths=-/var/lib/kit-add
 ProtectHome=yes
 PrivateTmp=yes
 

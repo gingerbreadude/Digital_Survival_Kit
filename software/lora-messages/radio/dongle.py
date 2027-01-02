@@ -38,6 +38,8 @@ class Dongle:
                 answer = b''
             if answer != b'yours':
                 self.give()
+                if answer == b'locked':
+                    raise ValueError('An admin keeps this receiver on LoRa listening, so the radio cannot start now.')
                 raise ValueError('The kit is using this receiver for LoRa messages and did not let go of it. Try again in a moment.')
             self.link.settimeout(None)
             self.checked = 0
@@ -49,7 +51,7 @@ class Dongle:
                 self.link, self.checked = None, 0
 
     def lora(self):
-        """True while Messages is listening with the receiver."""
+        """"listening" while Messages is listening with the receiver, "locked" if an admin keeps it there, else False."""
         with self.lock:
             if self.link:
                 return False
@@ -57,7 +59,7 @@ class Dongle:
                 try:
                     link, answer = self.ask(b'state\n', 1)
                     link.close()
-                    self.known = answer == b'listening'
+                    self.known = answer.decode() if answer in (b'listening', b'locked') else False
                 except OSError:
                     self.known = False
                 self.checked = time.monotonic()

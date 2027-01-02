@@ -29,14 +29,20 @@ from google.protobuf.message import DecodeError
 from meshtastic.protobuf import channel_pb2, config_pb2, mesh_pb2, portnums_pb2
 from meshtastic.util import DEFAULT_KEY
 
+import kit_guard
 from kit_bridge import PASSED, PIN
 from kit_core import ADVERTS, PUBLIC, TAG
+from kit_survey import Survey, alike
+from kit_track import kit_fix
 
 log = logging.getLogger("kit-mesh.sdr")
 PROGRAM = os.environ.get("KIT_SDR_PROGRAM", str(Path(__file__).with_name("bin") / "rtl_lora"))
 SOCKET = "\0" + os.environ.get("KIT_SDR_SOCKET", "kit-sdr")          # Not a file, so no folder permissions are involved
+WATERFALL = os.environ.get("KIT_IQ_SOCKET", "kit-iq")                # The radio page shows what this hears, while somebody looks
 RADIO_PAGE = os.environ.get("KIT_SDR_RADIO", "127.0.0.1:8092")
+SETTLE = float(os.environ.get("KIT_SDR_SETTLE", "25"))                # Seconds without a LoRa radio before listening by itself, so a restarting radio does not count
 HOLD = float(os.environ.get("KIT_SDR_HOLD", "12"))                    # Seconds to wait for the kit's own radio
+SAVING = Path(os.environ.get("KIT_POWER_OFF", "/var/lib/kit-power/off")) / "sdr"
 EVERYONE, REMEMBER, NAMES = 0xFFFFFFFF, 3600, 2000
 LORA = config_pb2.Config.LoRaConfig
 # Spreading factor and bandwidth (kHz) of each preset
@@ -189,11 +195,13 @@ class Listener:
         self.wake, self.lock, self.free, self.stopping = Event(), RLock(), Condition(RLock()), False
         self.process, self.tuned, self.started, self.errors = None, None, 0, deque(maxlen=20)
         self.holders, self.retry, self.looked, self.problem, self.state = 0, 0, 0, "", "off"
+        self.alone, self.want = time.monotonic(), self.mode() == "on"         # Since when no LoRa radio is connected
         self.tune, self.keys = None, []
         self.on_text = lambda conv, name, text: None                          # One-way links listen here (kit_relay)
         self.on_place = lambda conv, node, name, lat, lon, rough: None
         self.linked, self.core = lambda: [], None
-        self.seen, self.claimed, self.waiting, self.heard = OrderedDict(), OrderedDict(), [], deque(maxlen=5000)
+        self.seen, self.claimed, self.waiting, self.both, self.heard = OrderedDict(), OrderedDict(), [], [], deque(maxlen=5000)
+        self.survey = Survey(self, self.survey_plan, self.near)
         with closing(connect()) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS sdr_names (node TEXT PRIMARY KEY, name TEXT NOT NULL, at REAL NOT NULL)")
             self.names = {row["node"]: row["name"] for row in db.execute("SELECT * FROM sdr_names")}
@@ -208,6 +216,115 @@ class Listener:
         self.set_setting("sdr_net", net)
         self.looked = 0
         self.wake.set()
+
+    # When to listen ----------------------------------------------------------------
+    def mode(self):
+        """auto: only while the kit has no LoRa radio. Kits that already pass on what the SDR hears keep listening all the time."""
+        return self.setting("sdr_mode") or ("on" if self.setting("sdr", "0") == "1" and self.setting("sdr_links", "[]") != "[]" else "auto")
+
+    def locked(self):
+        """Kept for some accounts. Then the radio page cannot take the dongle away either."""
+        if self.setting("sdr_lock", "0") == "1":               # A lock from before the kit kept them all in one place
+            if not kit_guard.adopt("lora", "admins"):
+                return True
+            self.set_setting("sdr_lock", "0")
+        return kit_guard.levels()["lora"] != "everyone"
+
+    def kept(self):
+        """Does the radio page have to leave the dongle alone? An override decides first: for LoRa also between two steps of a survey, and for the radio never."""
+        held = kit_guard.held("lora")
+        return held == "lora" if held else bool(self.process) and self.locked()
+
+    def set_mode(self, mode):
+        if mode not in ("auto", "on", "off"):
+            raise ValueError("Choose when to listen.")
+        self.set_setting("sdr_mode", mode)
+        self.looked = 0
+        self.wake.set()
+
+    def radio_here(self):
+        return bool(self.radio.iface or self.radio.flashing or self.core and self.core.link)
+
+    def wanted(self, now):
+        if self.radio_here():
+            self.alone = None
+        elif self.alone is None:
+            self.alone = now
+        if SAVING.exists():                            # Low power mode, with the SDR turned off
+            return False
+        mode = self.mode()
+        return mode == "on" or mode == "auto" and self.alone is not None and now - self.alone >= SETTLE
+
+    def start(self, agreed, may=()):
+        """Listen now. Returns what the radio page is doing instead, if it has the dongle and nobody agreed to stop it."""
+        if self.survey.on:
+            raise ValueError("A LoRa survey is running. Stop it first.")
+        busy = self.free_radio(agreed, may)
+        if busy:
+            return busy
+        if self.radio_here():
+            self.set_mode("on")
+        else:
+            self.alone = time.monotonic() - SETTLE
+            self.set_mode("auto")
+        return {}
+
+    def free_radio(self, agreed, may=()):
+        """Make the radio page let go of the dongle, or say what that would stop. may: the apps that this account may control."""
+        use = self.radio_use()
+        if use:
+            if use["locked"] and use["status"] != "watching" and "radio" not in may and kit_guard.held("radio") != "lora":
+                raise ValueError("The radio is in use, and its controls are locked. Unlock them on the radio page first.")
+            if not agreed and use["status"] != "watching":      # Waiting for weather alerts gives way by itself
+                return {"busy": True, "recording": use["recording"]}
+            self.stop_radio()
+        return {}
+
+    # Which network is used most around here -------------------------------------------
+    def survey_plan(self):
+        """Every usual setting for the radio's region, and the kit's own if it differs."""
+        region = self.radio.saved().get("region", 1)
+        try:
+            region_name = LORA.RegionCode.Name(region)
+        except ValueError:
+            region_name = ""
+        low, high = REGIONS.get(region_name, (0, 0))
+        own, core, plan = json.loads(self.setting("sdr_tune", "null")), (json.loads(self.setting("sdr_core", "null")) or {}).get("tune"), []
+        for preset, (sf, khz) in PRESETS.items():
+            if khz <= (high - low) * 1000 + 1e-6:
+                tune = {"net": "tastic", **tuning(LORA(use_preset=True, modem_preset=LORA.ModemPreset.Value(preset), region=region), "")}
+                plan.append({**tune, "name": "Meshtastic " + shown_name(preset), "rate": 8 if preset in ("LONG_SLOW", "LONG_MODERATE") else 5, "keys": [("pub:", preset_name(preset), DEFAULT_KEY)]})
+        if region in CORE_FIRST:
+            plan.append({**dict(zip(("net", "mhz", "khz", "sf"), ("core", *CORE_FIRST[region]))), "name": "MeshCore", "rate": 5, "keys": [("pub:", "", PUBLIC)]})
+        for tune, net, name in ((own, "tastic", "Meshtastic"), (core, "core", "MeshCore")):
+            tune = tune and {"net": net, **{k: tune[k] for k in ("mhz", "khz", "sf")}}
+            if tune and not any(alike(tune, p) for p in plan):
+                plan.append({**tune, "name": name + ", the kit’s own setting", "rate": 5, "keys": []})
+            for p in plan:
+                p["mine"] = p.get("mine", False) or alike(tune, p)
+        if not plan:
+            raise ValueError("Connect the kit’s Meshtastic radio once, so the SDR knows the region.")
+        plan.sort(key=lambda p: not p["mine"])                     # The kit's own first
+        return plan
+
+    @staticmethod
+    def near():
+        """Where the kit is, within about a kilometre, to tell surveys apart."""
+        fix = kit_fix()
+        return [round(fix["lat"], 2), round(fix["lon"], 2)] if fix else None
+
+    def start_survey(self, minutes, agreed, may=()):
+        if SAVING.exists():
+            raise ValueError("Low power mode has turned the SDR off.")
+        if not os.access(PROGRAM, os.X_OK):
+            raise ValueError("The program that reads LoRa is missing.")
+        if self.survey.on:
+            raise ValueError("A survey is already running.")
+        busy = self.free_radio(agreed, may)
+        if not busy:
+            self.survey.start(minutes)
+            self.wake.set()
+        return busy
 
     def attach(self, core):
         """The kit's MeshCore radio: its channels, and what it hears itself."""
@@ -273,7 +390,7 @@ class Listener:
     def sources(self):
         """The channels it can read now, private ones first."""
         found = {conv: {"conv": conv, "name": conv[4:], "public": conv.startswith("pub:")} for conv, _, _ in self.keys}
-        return sorted(found.values(), key=lambda c: c["public"]) if self.setting("sdr", "0") == "1" else []
+        return sorted(found.values(), key=lambda c: c["public"]) if self.want else []
 
     # Packets ----------------------------------------------------------------------
     def claim(self, node, packet):
@@ -313,9 +430,9 @@ class Listener:
         mark, hops, what = found
         now, passing = time.time(), None
         with self.lock:
-            if ("core", mark) in self.seen:
+            if now - self.seen.get(("core", mark), 0) < 600:       # A radio whose clock was never set can send the very same packet again later
                 return
-            self.seen["core", mark] = "heard"
+            self.seen["core", mark] = now
             while len(self.seen) > 2000:
                 self.seen.popitem(last=False)
             self.heard.append((now, what[1] if what and what[0] == "advert" else "", bool(what)))
@@ -331,27 +448,22 @@ class Listener:
                 name, found, body = text.partition(": ")
                 name, body = (name, body) if found else ("Unknown", text)
                 name, body = (re.sub(r"[\x00-\x1f]+", " ", name).strip() or "Unknown")[:40], body.strip("\0 \n")[:500]
-                if not body or self.core.link and name == self.core.info.get("name"):          # The kit itself, repeated by another radio
+                packet = self.core.number(conv, stamp, text)
+                if not body or packet in self.core.own:             # The kit itself, repeated by another radio. Its name alone is no proof
                     return
-                packet = self.core_id(conv, stamp, text)
-                if ("core", packet) not in self.claimed:
+                if now - self.claimed.get(("core", packet), 0) > 600:
                     self.waiting.append((wait, "core", packet, hops, snr, now, conv, (name, body)))
                 passing = conv, name, body
         if passing:
             self.on_text(*passing)
 
-    @staticmethod
-    def core_id(conv, stamp, text):
-        """Too large to be a Meshtastic packet number, so the two never mix."""
-        return int.from_bytes(sha256(f"{conv}\n{stamp}\n".encode() + text.strip("\0 \n").encode()).digest()[:7], "big") | 1 << 56
-
     def core_heard(self, conv, stamp, text, detail):
         """The kit's MeshCore radio has this message. Returns True if the dongle's copy was already shown; it then becomes the radio's."""
-        packet = self.core_id(conv, stamp, text)
+        packet = self.core.number(conv, stamp, text)
         with self.lock:
             self.claim("core", packet)
             with closing(self.connect()) as db, db:
-                return db.execute("UPDATE messages SET status='received', detail=? WHERE packet=? AND outgoing=0 AND status='sdr'", (detail, packet)).rowcount > 0
+                return db.execute("UPDATE messages SET status='received', detail=? WHERE packet=? AND outgoing=0 AND status='sdr' AND at>?", (detail, packet, time.time() - 600)).rowcount > 0
 
     def show_core(self, node, packet, hops, snr, at, conv, what):
         if packet == "place":
@@ -379,7 +491,7 @@ class Listener:
             return
         node, packet, hops, opened = found
         with self.lock:
-            mine = {self.setting("home")} | ({self.radio.my_id()} if self.radio.iface else set())
+            mine = {self.radio.my_id()} if self.radio.iface else set()       # Not when it was handed out: then it is on the air like any other
             if node in mine or (node, packet) in self.seen:       # The kit itself, or repeated by another radio
                 return
             self.heard.append((time.time(), node, bool(opened)))
@@ -392,6 +504,8 @@ class Listener:
                     self.learn(node, opened[1].payload)
                 elif port in (portnums_pb2.PortNum.TEXT_MESSAGE_APP, portnums_pb2.PortNum.POSITION_APP):
                     self.waiting.append((time.time() + (HOLD if self.radio.iface else 0), node, packet, hops, snr, time.time(), *opened))
+            if opened and self.radio.iface and opened[1].portnum == portnums_pb2.PortNum.POSITION_APP:
+                self.both.append((time.time() + HOLD + 3, node, opened[0]))
         if opened:                                                 # Links pass on what the dongle hears, also if the radio heard it too
             self.pass_on(node, *opened)
 
@@ -425,6 +539,12 @@ class Listener:
         """Show what the kit's own radio did not hear in time."""
         now = time.time()
         with self.lock:
+            done, self.both = [b for b in self.both if b[0] <= now], [b for b in self.both if b[0] > now]
+        if done:                                                   # Places that the kit's radio received too
+            with closing(self.connect()) as db, db:
+                db.executemany("UPDATE positions SET via='both' WHERE via='' AND at > ? AND id = (SELECT id FROM positions WHERE node=? AND conv=? ORDER BY at DESC, id DESC LIMIT 1)",
+                               [(when - HOLD - 60, node, conv) for when, node, conv in done])
+        with self.lock:
             ready, self.waiting = [w for w in self.waiting if w[0] <= now], [w for w in self.waiting if w[0] > now]
             for _, node, packet, hops, snr, at, conv, data in ready:
                 try:
@@ -453,8 +573,8 @@ class Listener:
         return True
 
     # The program ----------------------------------------------------------------------
-    def begin(self):
-        tune = self.tune
+    def begin(self, tune=None):
+        tune = tune or self.tune
         # No -w: at the slower speeds its sync word check rejects real packets. Checksums and channel keys sort them instead.
         command = [PROGRAM, "--center-freq", str(round(tune["mhz"] * 1e6)), "--bw", str(round(tune["khz"] * 1000)), "-s", str(tune["sf"])]
         if tune.get("net") == "core":                      # Here the check works, and keeps noise and Meshtastic out
@@ -462,17 +582,22 @@ class Listener:
         with self.free:
             if self.holders or self.stopping:
                 return
-            self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+            self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env={**os.environ, "KIT_IQ_SOCKET": WATERFALL})
             self.tuned, self.started = tune, time.time()
             self.errors.clear()
-            Thread(target=self.lines, args=(self.process,), daemon=True).start()
+            Thread(target=self.lines, args=(self.process, tune), daemon=True).start()
             Thread(target=self.notes, args=(self.process,), daemon=True).start()
 
-    def lines(self, process):
+    def lines(self, process, tune):
         for line in process.stdout:
             try:
                 frame = json.loads(line)
-                if frame["crc_valid"]:
+                if not frame["crc_valid"]:
+                    continue
+                if self.survey.on:
+                    if process is not self.process or not self.survey.packet(tune, b64decode(frame["packet"]), float(frame["snr_db"])):
+                        continue
+                if alike(tune, self.tune):                     # Not another network that a survey just listened to
                     self.packet(b64decode(frame["packet"]), float(frame["snr_db"]))
             except (ValueError, KeyError, TypeError):
                 continue
@@ -507,28 +632,64 @@ class Listener:
         return "error", "The SDR stopped by itself. Trying again."
 
     @staticmethod
-    def radio_page_busy():
+    def radio_use():
+        """What the radio page is doing with the dongle, or nothing."""
         host = HTTPConnection(RADIO_PAGE, timeout=2)
         try:
             host.request("GET", "/api/status")
-            return json.loads(host.getresponse().read()).get("status", "idle") != "idle"
-        except (OSError, ValueError, HTTPException):
-            return False                               # Not running, so it does not have the dongle
+            state = json.loads(host.getresponse().read())
+            if state.get("status", "idle") in ("idle", "error"):
+                return None
+            return {"status": state["status"], "recording": bool(state.get("recording")), "locked": bool(state.get("access", {}).get("locked"))}
+        except (OSError, ValueError, HTTPException, AttributeError):
+            return None                                # Not running, so it does not have the dongle
+        finally:
+            host.close()
+
+    @staticmethod
+    def stop_radio():
+        """Press Turn off. free_radio() decided whether this account may."""
+        host = HTTPConnection(RADIO_PAGE, timeout=15)
+        try:
+            host.request("GET", "/")
+            answer = host.getresponse()
+            page, cookie = answer.read().decode(errors="replace"), (answer.getheader("Set-Cookie") or "").split(";")[0]
+            token = re.search(r'name="control-token" content="([^"]+)"', page)
+            host.request("POST", "/api/stop", "{}", {"Content-Type": "application/json", "Cookie": cookie, "X-Control-Token": token[1] if token else "", "X-Kit-May": "radio"})
+            answer = host.getresponse()
+            answer.read()
+            if answer.status != 200:
+                raise ValueError("The radio controls are locked. Unlock them on the radio page first." if answer.status == 423 else "The radio page did not stop. Stop the receiver there.")
+        except (OSError, HTTPException):
+            raise ValueError("The radio page did not answer. Stop the receiver there.") from None
         finally:
             host.close()
 
     def step(self):
         self.flush()
         now = time.monotonic()
-        if self.setting("sdr", "0") != "1":
+        if self.survey.on:
+            self.want, self.state, self.problem = True, "survey", "The SDR is surveying the LoRa networks here."
+            self.survey.step(now, SAVING.exists())
+            if not self.survey.on:
+                self.state, self.problem, self.retry = "starting", "", 0
+            return
+        self.want = self.wanted(now)
+        if not self.want:
             self.halt()
-            self.state, self.problem, self.retry = "off", "", 0
+            self.state, self.problem, self.retry = "off" if self.mode() == "off" else "waiting", "", 0
+            if now >= self.looked:                     # Remember the frequency and channels for when the radio is gone
+                self.looked = now + 30
+                try:
+                    self.look()
+                except ValueError:
+                    self.tune = None
             return
         with self.free:
             if self.process and self.process.poll() is not None:
                 time.sleep(.2)                         # Its last words
                 self.state, self.problem = self.reason()
-                self.process, self.retry = None, now + 15
+                self.process, self.retry = None, now + (60 if self.state == "missing" and self.mode() == "auto" else 15)
         if now >= self.looked:
             self.looked = now + 5
             try:
@@ -546,10 +707,11 @@ class Listener:
                 self.state, self.problem = "listening", ""
         elif now >= self.retry:
             self.halt()
-            if self.radio_page_busy():
+            if self.radio_use():
                 self.state, self.problem, self.retry = "radio", "", now + 5
             else:
-                self.state = "starting"
+                if self.state != "missing":
+                    self.state = "starting"
                 try:
                     self.begin()
                 except OSError:
@@ -585,9 +747,12 @@ class Listener:
                 link.settimeout(5)
                 word = link.recv(16).strip()
                 if word == b"state":
-                    link.sendall(b"listening\n" if self.process else b"idle\n")
+                    link.sendall(b"locked\n" if self.kept() else b"listening\n" if self.process else b"idle\n")
                 elif word == b"take":
                     with self.free:
+                        if self.kept():                         # An admin keeps it on LoRa
+                            link.sendall(b"locked\n")
+                            return
                         self.holders, holding = self.holders + 1, True
                         self.halt()
                     self.state = "radio" if self.state != "off" else "off"
@@ -604,13 +769,23 @@ class Listener:
                         self.retry = time.monotonic() + 4       # The page often changes station right away
                     self.wake.set()
 
+    def mhz(self):
+        """Where it listens, or will listen, for LoRa. The pages need it for the antenna tip."""
+        core = self.net() == "core"
+        if self.tune and (self.tune.get("net") == "core") == core:
+            return self.tune["mhz"]
+        saved = json.loads(self.setting("sdr_core" if core else "sdr_tune", "null")) or {}
+        first = CORE_FIRST.get(self.radio.saved().get("region", 1)) if core else None
+        return ((saved.get("tune") or {}) if core else saved).get("mhz") or (first and first[0])
+
     def summary(self, full):
-        on = self.setting("sdr", "0") == "1"
-        brief = {"on": on, "state": self.state if on else "off", "net": self.net()}
+        locked = self.locked()
+        brief = {"on": self.want, "state": self.state, "net": self.net(), "mode": self.mode(), "locked": locked, "held": kit_guard.held("lora"), "can": full or not locked,
+                 "ready": os.access(PROGRAM, os.X_OK), "problem": self.problem, "near": round((self.mhz() or 0) / 10) * 10}      # Rough: the exact frequency hints at a private channel's name
         if not full:
             return brief
         with self.lock:
             recent = [h for h in self.heard if h[0] > time.time() - REMEMBER and (h[1] == "" or len(h[1]) == 64) == (brief["net"] == "core")]
-        return {**brief, "ready": os.access(PROGRAM, os.X_OK), "problem": self.problem, "mhz": self.tune["mhz"] if self.tune else None,
+        return {**brief, "mhz": self.tune["mhz"] if self.tune else None,
                 "packets": len(recent), "senders": len({h[1] for h in recent if h[1]}), "readable": sum(h[2] for h in recent), "last": recent[-1][0] if recent else 0,
                 "sources": self.sources(), "links": self.linked()}

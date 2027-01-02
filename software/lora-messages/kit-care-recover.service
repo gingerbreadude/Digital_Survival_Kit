@@ -1,0 +1,12 @@
+[Unit]
+Description=Survival Kit: undo a restore that was cut off, before anything uses the data
+ConditionPathExists=/var/lib/kit-care/restore.json
+After=local-fs.target
+Before=nginx.service kit-mesh.service kit-login.service kit-board.service kit-tv.service ntfy.service kit-https.service kit-care-start.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-care recover
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,32 @@
+[Unit]
+Description=Survival Kit: adds uploaded files
+
+[Service]
+Type=oneshot
+User=kit-files
+Group=kit-files
+SupplementaryGroups=kit-add
+ExecStart=/usr/bin/python3 -B /opt/kit-mesh/kit_add_run.py files
+RuntimeDirectory=kit-add/files
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/srv/kit-files
+TimeoutStartSec=infinity
+TimeoutStopSec=15
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=2G
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes

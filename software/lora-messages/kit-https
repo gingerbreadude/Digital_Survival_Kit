@@ -3,9 +3,14 @@
 
 given  a certificate from outside, trusted by phones. When it ends and no new one arrives, the kit switches to its own.
 own    a certificate the kit makes and renews by itself, without internet. People can install it once so their device trusts it.
-off    no HTTPS. The plain pages always work, whatever is chosen here.
+off    no HTTPS. Private things then need the admin sign-in, over a link that others can read.
+Plain links (http) from other devices, see secure_rules():
+first  moved to HTTPS. Whoever cannot use it may go on without, but private things stay closed.
+only   moved to HTTPS, with no way around it.
+both   the public pages work over http too, with a warning. Private things stay closed.
 By hand: sudo kit-https              shows the state
          sudo kit-https own|given|off
+         sudo kit-https first|only|both     what plain links may do
          sudo kit-cert < file.pem    installs a certificate and its key
 """
 import fcntl
@@ -23,7 +28,7 @@ import time
 
 ROOT = Path(os.environ.get("KIT_HTTPS_ROOT", "/"))
 TLS, OWN, NAME = ROOT / "etc/nginx/kit-tls", ROOT / "var/lib/kit-https", ROOT / "etc/kit-mesh/host"
-CONF, TRUST = ROOT / "etc/nginx/conf.d", ROOT / "var/www/survival-kit/trust"
+CONF, SITE, TRUST = ROOT / "etc/nginx/conf.d", ROOT / "etc/nginx/kit-site", ROOT / "var/www/survival-kit/trust"
 DNS = ROOT / "etc/NetworkManager/dnsmasq-shared.d"
 HOTSPOT = ROOT / "etc/survival-kit/hotspot-dns.conf"      # The hotspot that the installer sets up has its own name server
 REQUEST = Path(os.environ.get("KIT_HTTPS_REQUEST", "/run/kit-mesh/https-request.json"))
@@ -67,6 +72,64 @@ ssl_session_cache shared:kit:2m;
     }
 }
 """}
+
+PLAIN = ("first", "only", "both")
+# What admins can choose for plain links. The first value of each is the default.
+#   private  what admin pages and private messages need there: https = never, admin = the admin sign-in, codes = sign-in or access code
+#   warn     show the warning on every page
+#   hotspot  same = the kit's own Wi-Fi follows the same rules, trust = it counts as safe
+RULES = {"plain": PLAIN, "private": ("https", "admin", "codes"), "warn": (True, False), "hotspot": ("same", "trust")}
+HOTSPOT = "10.42.0.1"
+
+
+def links(*sources):
+    """The rules in force: from the first source that has a valid value, else the default."""
+    return {name: next((s[name] for s in sources if s and s.get(name) in allowed and type(s[name]) is type(allowed[0])), allowed[0]) for name, allowed in RULES.items()}
+
+
+def secure_rules(kind, name, rules):
+    """What nginx does with a plain link. The kit's own screen is never affected: its connection starts at the address it goes to.
+    No HSTS on purpose: browsers would then refuse the kit completely once its outside certificate has ended."""
+    shut = kind != "off" and rules["private"] == "https"
+    moved = ('    "~^1:1:" go;\n' if shut else "") + {"first": '    "~^1:[01]:0:(?!1$)" go;\n', "only": '    "~^1:[01]:0:" go;\n', "both": ""}[rules["plain"]] if kind != "off" else ""
+    trusted = f' "~ {re.escape(HOTSPOT)}$" 1;' if rules["hotspot"] == "trust" else ""
+    named = f'    "{name}" 1;\n' if kind == "given" and name else ""
+    maps = """# Written by kit-https. Changes here are lost.
+map "$remote_addr $server_addr" $kit_here { default 0; "~^(?<kit_one>\\S+) \\k<kit_one>$" 1;""" + trusted + """ }
+map "$scheme$kit_here" $kit_plain { default 0; http0 1; }
+map "$scheme$kit_here" $kit_link { default here; http0 plain; https0 secure; https1 secure; }
+map $uri $kit_private { default 0; "~^/(login|manager)(/|$)" 1; }
+# What the page that offers the secure address needs
+map $uri $kit_free { default 0; "~^/(secure|trust|bar|theme)/" 1; /home-button.css 1; /maps/maps-polished.css 1; /favicon.ico 1; }
+map "$kit_plain:$kit_private:$kit_free:$cookie_kit_plain" $kit_moved {
+    default "";
+""" + moved + """}
+map "$kit_moved $request_method" $kit_go { default ""; "go GET" 1; "go HEAD" 1; }
+map "$kit_moved $request_method" $kit_stop { default ""; "go GET" ""; "go HEAD" ""; "~^go " 1; }
+# Codes and passwords that belong to other services
+map "$kit_plain $request_method $uri" $kit_closed { default ""; """ + ('"~^1 POST /(board/|radio/api/admin/)" 1; ' if shut else "") + """}
+map $host $kit_named {
+    default 0;
+""" + named + """}
+map $kit_named $kit_to { default "/secure/?to=$request_uri"; 1 "https://$host$request_uri"; }
+"""
+    site = """# Written by kit-https. Changes here are lost.
+if ($kit_go) { return 302 $kit_to; }
+if ($kit_stop) { return 403; }
+if ($kit_closed) { return 403; }
+location = /secure { return 301 /secure/; }
+location = /secure/link.json {
+    default_type application/json;
+    add_header Cache-Control no-store always;
+    return 200 '{"link":"$kit_link","kind":"%s","plain":"%s","private":"%s","warn":%s}';
+}
+location ^~ /secure/ {
+    sub_filter "</kit-nothing>" "";
+    add_header Cache-Control no-store always;
+    add_header X-Frame-Options DENY always;
+}
+""" % (kind, rules["plain"], "https" if shut else "codes" if rules["private"] == "codes" else "admin", "true" if rules["warn"] else "false")
+    return maps, site
 
 
 def run(*words, text=None):
@@ -163,14 +226,17 @@ def info():
         return {}
 
 
-def settle(prefer=None):
+def settle(prefer=None, rules=None):
     """Puts the right certificate in use. If nginx refuses, everything goes back to how it was."""
     was, given = info(), TLS / "given"
     if not (given / "cert.pem").exists() and (TLS / "cert.pem").exists() and was.get("kind", "given") == "given":      # From before this tool
         put(given / "cert.pem", read(TLS / "cert.pem"))
         put(given / "key.pem", read(TLS / "key.pem"), 0o600)
     about = facts(given / "cert.pem") if (given / "cert.pem").exists() else None
-    prefer = prefer or was.get("prefer") or ("given" if about else "off")
+    if not prefer and "plain" not in was and was.get("prefer") == "off":                # Before, off was the default. Now HTTPS is
+        prefer = "given" if about else "own"
+    prefer = prefer or was.get("prefer") or ("given" if about else "own")
+    rules = links(rules, was)
     good = bool(about) and about["expires"] > time.time() + 3600 and fits(given / "cert.pem", host())
     kind = "off" if prefer == "off" else "given" if prefer == "given" and good else "own"
     if kind == "given":
@@ -178,9 +244,10 @@ def settle(prefer=None):
     elif kind == "own":
         cert, key, ca = own()
     now = facts(cert) if kind != "off" else None
-    word = {"host": host() or (names()[1] if kind == "own" else ""), "name": host(), "expires": now["expires"] if now else 0, "kind": kind, "prefer": prefer,
+    word = {"host": host() or (names()[1] if kind == "own" else ""), "name": host(), "expires": now["expires"] if now else 0, "kind": kind, "prefer": prefer, **rules,
             "given": about and {"expires": about["expires"], "maker": about["maker"][:60], "fits": fits(given / "cert.pem", host())}}
-    wanted = {TLS / "info.json": (json.dumps(word) + "\n", 0o644)}
+    maps, site = secure_rules(kind, host(), rules)
+    wanted = {TLS / "info.json": (json.dumps(word) + "\n", 0o644), CONF / "kit-secure.conf": (maps, 0o644), SITE / "secure.conf": (site, 0o644)}
     if kind != "off":
         wanted.update({TLS / "cert.pem": (read(cert), 0o644), TLS / "key.pem": (read(key), 0o600), TLS / "tls.conf": (FILES["tls.conf"], 0o644),
                        CONF / "kit-ntfy-tls.conf": (FILES["kit-ntfy-tls.conf"], 0o644), CONF / "kit-library-tls.conf": (FILES["kit-library-tls.conf"], 0o644)})
@@ -268,6 +335,8 @@ def rename(name):
 def show(word):
     when = time.strftime("%Y-%m-%d", time.gmtime(word["expires"]))
     print({"off": "HTTPS is off.", "given": f"HTTPS is on: https://{word['host']}/ until {when}", "own": f"HTTPS uses the kit's own certificate, which the kit renews by itself. Addresses: {', '.join(names()[:3])}"}[word["kind"]])
+    if word["kind"] != "off" and word.get("plain"):
+        print({"first": "Plain links are moved to HTTPS. People can go on without it, but private things stay closed.", "only": "Plain links are moved to HTTPS, always.", "both": "Public pages also work over plain links, with a warning."}[word["plain"]])
     if word["prefer"] == "given" and word["kind"] == "own":
         print("The certificate it was given has ended, or is for another name. A new one takes over as soon as it arrives.")
 
@@ -286,6 +355,8 @@ def main(word):
                 print("It is saved, but the kit is set to use its own certificate.")
         elif word in ("own", "given", "off"):
             show(settle(word))
+        elif word in PLAIN:
+            show(settle(rules={"plain": word}))
         elif word == "set":
             try:
                 with open(os.open(REQUEST, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
@@ -295,6 +366,8 @@ def main(word):
                 sys.exit("That choice is not valid.")
             if action in ("own", "given", "off"):
                 settle(action)
+            elif action == "links" and isinstance(wanted.get("rules"), dict):
+                settle(rules=wanted["rules"])
             elif action == "name":
                 rename(str(wanted.get("name", ""))[:200])
                 settle()

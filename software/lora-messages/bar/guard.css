@@ -12,3 +12,9 @@ html body .kit-net h2{margin:0 0 .4rem;font-size:1.15rem;color:inherit}
 html body .kit-net p{margin:0 0 .6rem;color:inherit;overflow-wrap:anywhere}
 html body .kit-net .kit-net-note{color:#f6b57a}
 .kit-net .kit-ask-row{justify-content:flex-start}
+html body .kit-plain{box-sizing:border-box;width:100%;margin:0;padding:.65rem 1rem;background:#5a2a0c;color:#fff;font:15px/1.45 system-ui,sans-serif;text-align:center;grid-column:1/-1}
+html body .kit-low{background:#1d3a2c}
+html body .kit-low a{color:#97d8b1;font-weight:600}
+html body .kit-plain a{color:#ffd9a8;font-weight:600;text-decoration:underline}
+html body .kit-ask .kit-ask-pick{display:flex;flex-direction:column;gap:.3rem;margin:0 0 1rem;color:inherit;font-weight:600}
+html body .kit-ask .kit-ask-pick select{width:100%;min-height:44px;padding:.4rem .6rem;border:1px solid #3a5568;border-radius:8px;background:#0a121c;color:#eef4f8;font:inherit;font-weight:400}

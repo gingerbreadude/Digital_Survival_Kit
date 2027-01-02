@@ -15,23 +15,26 @@ CUT = {
     "opening-the-kit": ["Access from a Windows SSH tunnel", "In your own PowerShell terminal:", "ssh -N -L", "Keep that terminal open"],
     "local-message-board": ["In Manage Messages, open Message board."],
     "kit-layout": ["Kit Administration shows what is working", "Overview:", "Before anything that affects", "When the kit joins a network", "A new Ethernet or Wi-Fi network", "To change a choice", "Locked out?", "Quick connect codes", "Kit Administration has a Quick connect", "To set the kit’s name"],
+    "sign-ins": ["Kit Administration has its own sign-in page", "The Audit log shows", "Under Accounts, the kit", "Who can use the controls locks", "Critical use is for an admin", "Everyone sees a notice on that page", "Five wrong tries"],
+    "kit-screen": ["To start in a normal window"],
     "lora-messages": ["In Kit Administration, open Manage Messages"],
-    "lora-pairing": ["To give another Meshtastic radio", "Direct messages from the kit are always"],
-    "lora-map": ["To share the kit's own GPS", "To share the kit’s own GPS"],
+    "lora-pairing": ["To give another Meshtastic radio", "To go the other way", "Direct messages from the kit are always"],
+    "lora-map": ["To share the kit's own GPS", "To share the kit’s own GPS", "Every other radio decides"],
     "lora-new-radio": ["The kit can make a new, blank", "If the radio does not appear"],
     "lora-phone-alerts": ["Each private channel has its own access code"],
 }
 RENAME = {"lora-pairing": "The kit bot", "lora-new-radio": "Apps for phones"}
-USER = [("Getting started", "quick-start opening-the-kit kit-layout kit-bar"),
+USER = [("Getting started", "quick-start opening-the-kit kit-trust kit-layout kit-bar kit-screen kit-themes sign-ins"),
+        ("The kit itself", "kit-hardware"),
         ("Maps, videos, time and board", "offline-maps-and-gps lora-map field-tools video-library youtube-online online-videos clock-sources local-message-board"),
-        ("Messages", "lora-messages lora-pairing lora-phone-alerts lora-new-radio"),
-        ("Radio receiver", "listening-and-tuning saved-channels-and-signal-types live-spectrum-and-waterfall recording-exporting-and-deleting advanced-settings setting-am-squelch"),
+        ("Messages", "lora-messages lora-known lora-pairing lora-phone-alerts lora-new-radio"),
+        ("Radio receiver", "listening-and-tuning saved-channels-and-signal-types live-spectrum-and-waterfall weather-alerts recording-exporting-and-deleting advanced-settings setting-am-squelch"),
         ("Fix a problem", "common-problems")]
 BOSS = [("Fix it", "admin-fix admin-commands admin-services terminal-recovery-website-unavailable common-problems"),
-        ("Set it up", "admin-settings kit-administration kit-layout local-message-board video-library guest-tools refreshing-guest-access"),
-        ("Passwords and access", "resetting-a-forgotten-admin-password admin-access-and-lock opening-the-kit"),
-        ("LoRa radios", "lora-messages lora-new-radio lora-pairing lora-bluetooth lora-wifi lora-link lora-sdr lora-map lora-alerts lora-phone-alerts"),
-        ("Reference", "startup-and-reboot maintenance-reference")]
+        ("Set it up", "admin-settings admin-audit admin-upload admin-tv admin-kits admin-care kit-administration kit-layout kit-screen local-message-board video-library guest-tools refreshing-guest-access"),
+        ("Passwords and access", "sign-ins resetting-a-forgotten-admin-password admin-access-and-lock opening-the-kit"),
+        ("LoRa radios", "lora-messages lora-new-radio lora-pairing lora-bluetooth lora-wifi lora-link lora-sdr lora-known lora-map lora-alerts lora-phone-alerts"),
+        ("Reference", "kit-hardware startup-and-reboot maintenance-reference")]
 VOID = {"br", "img", "input", "hr", "meta", "link", "col", "wbr", "source"}
 
 

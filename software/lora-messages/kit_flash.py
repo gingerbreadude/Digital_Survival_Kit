@@ -1,5 +1,6 @@
 """Puts Meshtastic or MeshCore on a Heltec V4 that is plugged into the kit by USB. Works offline."""
 import asyncio
+from base64 import b64decode
 import gzip
 import hashlib
 import json
@@ -15,11 +16,12 @@ import tempfile
 from threading import Lock, Thread, Timer
 import time
 
+from kit_firmware import FILES
+
 log = logging.getLogger("kit-mesh.flash")
-FILES = Path(os.environ.get("KIT_FLASH_FILES", Path(__file__).with_name("firmware")))
 SIZE = 16 * 1024 * 1024
 COPIES = 5                 # Saved copies kept for each radio
-KINDS = {"meshtastic": "Meshtastic", "meshcore": "MeshCore for a phone", "meshcore_usb": "MeshCore for this kit or a computer"}
+KINDS = {"meshtastic": "Meshtastic", "meshcore": "MeshCore for a phone", "meshcore_usb": "MeshCore for this kit or a computer", "meshcore_repeater": "MeshCore repeater"}
 # (name, Meshtastic region, MeshCore's suggested MHz, kHz, spreading factor, coding rate, path hash mode: 1 is 2-byte)
 REGIONS = {
     "us": ("United States", "US", 910.525, 62.5, 7, 5, 1),
@@ -28,19 +30,30 @@ REGIONS = {
     "au": ("Australia", "ANZ", 916.575, 62.5, 7, 7, 1),
     "nz": ("New Zealand", "ANZ", 917.375, 62.5, 7, 5, 1),
 }
+
+
+def region_number(region):
+    from meshtastic.protobuf import config_pb2
+    return config_pb2.Config.LoRaConfig.RegionCode.Value(REGIONS[region][1])
+
+
 NOT_V4 = "This does not look like a Heltec V4, so the kit left it alone."
 
 
 class Flasher:
-    def __init__(self, radio, core, state, default_region):
+    more = ""                            # Added to the note when a radio is ready
+
+    def __init__(self, radio, core, state, default_region, firmware):
+        self.firmware = firmware
         self.core = core
         self.radio, self.copies, self.default_region = radio, Path(state) / "radio-copies", default_region
+        self.setup = None                 # Set by the service: the kit's channels for new radios
         self.lock, self.job = Lock(), None
         self.copies.mkdir(mode=0o700, exist_ok=True)
-        try:
-            self.files = json.loads((FILES / "manifest.json").read_text())
-        except (OSError, ValueError):
-            self.files = {}
+
+    @property
+    def files(self):
+        return self.firmware.files()
 
     # What the page shows ------------------------------------------------------
     def saved(self):
@@ -53,15 +66,16 @@ class Flasher:
         return sorted(found, key=lambda c: c["at"], reverse=True)
 
     def summary(self):
-        ports, links = self.radio.ports(), self.radio.known()
-        return {"ready": bool(self.files), "job": self.job, "region": self.default_region(),
+        ports, links, files = self.radio.ports(), self.radio.known(), self.files
+        return {"ready": bool(files), "job": self.job, "region": self.default_region(),
                 "radios": [{"key": k, "name": links.get(k, {}).get("name") or "New radio", "id": k[-5:]} for k in ports],
-                "kinds": [[k, KINDS[k], self.files[k]["version"]] for k in KINDS if k in self.files],
+                "kinds": [[k, KINDS[k], files[k]["version"]] for k in KINDS if k in files], "firmware": self.firmware.summary(),
                 "regions": [[k, r[0]] for k, r in REGIONS.items()],
                 "copies": [{**c, "here": c["key"] in ports} for c in self.saved()]}
 
     # Operator's choices ---------------------------------------------------------
-    def start(self, key, kind, region, name, backup):
+    def start(self, key, kind, region, name, backup, give=None, secret=""):
+        """give: {"names", "gps", "place", "also"} for Meshtastic, or None. secret: the admin password of a repeater."""
         if kind not in KINDS or kind not in self.files:
             raise ValueError("Choose what to put on the radio.")
         if region not in REGIONS:
@@ -69,7 +83,22 @@ class Flasher:
         name = " ".join(name.split())
         if len(name.encode()) > 23 or not name.isprintable():
             raise ValueError("Use a name of up to 23 plain characters. Accents and emoji take more room.")
-        self.begin(key, KINDS[kind], lambda: self.install(key, kind, region, name, backup))
+        if kind == "meshcore_repeater":
+            if set(name) & set("[]\\:,?*"):
+                raise ValueError("A repeater’s name cannot contain any of these: [ ] \\ : , ? *")
+            if not re.fullmatch(r"[!-~]{8,15}", secret) or secret == "password":
+                raise ValueError("Choose an admin password of 8 to 15 letters, numbers or symbols, without spaces.")
+        give = give if kind == "meshtastic" and self.setup else None
+        if give and give.get("manage") and not (self.setup.me() or {}).get("key"):
+            raise ValueError("Connect the kit’s own radio once before you let the kit manage others, so it knows its key.")
+        if give and (give["names"] or give["place"]):
+            _, main, more = self.setup.pick(give["names"], give["place"], give["also"])
+            if any(n not in give["names"] for n in [give["place"], *give["also"]] if n):
+                raise ValueError("Tick the channels that should get its location too.")
+            home = self.radio.saved().get("region")
+            if home and region_number(region) != home:
+                raise ValueError("The kit’s channels only work in the region the kit’s own radio is set to.")
+        self.begin(key, KINDS[kind], lambda: self.install(key, kind, region, name, backup, give, secret))
 
     def restore(self, copy_id):
         copy = next((c for c in self.saved() if c["id"] == copy_id), None)
@@ -83,6 +112,11 @@ class Flasher:
         if not any(c["id"] == copy_id for c in self.saved()):
             raise ValueError("That saved copy is gone.")
         self.drop(copy_id)
+
+    def drop_firmware(self, pick):
+        if self.active():
+            raise ValueError("Wait for the radio to finish.")
+        self.firmware.delete(pick)
 
     def dismiss(self):
         with self.lock:
@@ -109,7 +143,8 @@ class Flasher:
 
         def run():
             try:
-                note = work()
+                self.more = ""
+                note = work() + self.more
                 self.job = {**self.job, "state": "done", "note": note, "percent": None}
                 log.info("Flashing finished: %s", what)
             except Exception as error:
@@ -204,20 +239,22 @@ class Flasher:
     def parts(self, kind, board):
         """[offset, file, ...] with every file checked first."""
         found = []
-        for offset, name, digest in self.files[kind][board]:
+        entry = self.files[kind]
+        folder = Path(entry.get("folder", FILES))
+        for offset, name, digest in entry[board]:
             try:
-                data = (FILES / name).read_bytes()
+                data = (folder / name).read_bytes()
             except OSError:
                 data = b""
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError("The kit’s firmware files are damaged.")
-            found += [offset, FILES / name]
+            found += [offset, folder / name]
         return found
 
-    def install(self, key, kind, region, name, backup):
+    def install(self, key, kind, region, name, backup, give=None, secret=""):
         board = self.release()
-        core = kind != "meshtastic"
-        first, second = self.parts("meshcore_usb" if core else kind, board), self.parts(kind, board) if kind == "meshcore" else None
+        core, repeater = kind != "meshtastic", kind == "meshcore_repeater"
+        first, second = self.parts("meshcore_usb" if kind == "meshcore" else kind, board), self.parts(kind, board) if kind == "meshcore" else None
         if backup:
             self.back_up()
         self.step("Erasing the radio")
@@ -227,15 +264,20 @@ class Flasher:
         self.tool("write-flash", *first, after="hard-reset")
         self.step("Setting it up")
         # MeshCore starts on European frequencies. The computer version is set up by USB first, and the phone version keeps those settings.
-        node, shown = (self.set_up_core if core else self.set_up_meshtastic)(REGIONS[region], name)
+        node, shown = self.set_up_repeater(REGIONS[region], name, secret) if repeater else self.set_up_core(REGIONS[region], name) if core else self.set_up_meshtastic(REGIONS[region], name, give)
         if second:
             self.step("Writing the phone version")
             self.tool("write-flash", *second, after="hard-reset")
-        self.radio.update(key, name=shown[:40], node=node, auto=not second, broken=False, mesh="meshcore_phone" if second else "meshcore" if core else "")
+        self.radio.update(key, name=shown[:40], node=node, auto=not second and not repeater, broken=False, mesh="meshcore_repeater" if repeater else "meshcore_phone" if second else "meshcore" if core else "")
         self.core.fails.pop(key, None)
         self.core.later.pop(key, None)
+        if not core and give and give["names"]:
+            return f"{shown} is ready, with {', '.join(give['names'])}" + (f". Its GPS is on and it shares its location on {give['place']}" if give["gps"] and give["place"] else "") + ". You can unplug it and take it with you."
         if not core:
             return f"{shown} is ready. The kit now connects to it. To add the kit’s private channels, use “Give a radio the private channels”."
+        if repeater:
+            return (f"{shown} is ready and repeats MeshCore messages for everyone in range. Unplug it and place it as high as you can, with its antenna and power. "
+                    "To manage it by radio, log in to it from the MeshCore phone app with the admin password you chose.")
         return f"{shown} is ready. " + ("Unplug it, then pair it in the MeshCore phone app with the PIN on its screen." if second
                                         else "The kit now connects to it. To talk with Meshtastic, use “Link Meshtastic and MeshCore”.")
 
@@ -254,7 +296,7 @@ class Flasher:
             image.write_bytes(data)
             self.tool("write-flash", 0, image, after="hard-reset", limit=400)
         tastic = copy["kind"] == "Meshtastic"
-        self.radio.update(copy["key"], name=copy["name"], auto=tastic or copy["kind"] == "MeshCore", broken=False, mesh="" if tastic else copy["kind"].lower())
+        self.radio.update(copy["key"], name=copy["name"], auto=tastic or copy["kind"] == "MeshCore", broken=False, mesh="" if tastic else copy["kind"].lower().replace(" ", "_"))
         return f"{copy['name']} is back as it was when the copy was made."
 
     def tries(self, work):
@@ -265,19 +307,26 @@ class Flasher:
                 return work(self.port())
             except (Exception, SystemExit) as error:   # The Meshtastic library can raise either
                 log.info("Set-up attempt %s: %s: %s", attempt + 1, type(error).__name__, error)
-        raise ValueError("The firmware is on the radio, but setting its region failed.")
+        raise ValueError("The firmware is on the radio, but setting it up failed.")
 
-    def set_up_meshtastic(self, region, name):
+    def set_up_meshtastic(self, region, name, give=None):
         from meshtastic.protobuf import config_pb2
         from meshtastic.serial_interface import SerialInterface
         wanted = config_pb2.Config.LoRaConfig.RegionCode.Value(region[1])
+        if give:
+            from kit_setup import card, put_key, write
 
         def look(port, change):
             iface = SerialInterface(port, timeout=30)
             try:
                 node, user = iface.localNode, iface.getMyNodeInfo()["user"]
-                right = node.localConfig.lora.region == wanted and (not name or user["longName"] == name)
-                if change and not right:
+                right = node.localConfig.lora.region == wanted and (not name or user["longName"] == name) and (not give or self.setup.ready(node, give["names"], give["gps"]))
+                if change and not right and give:
+                    changed = self.setup.prepare_new(node, give["names"], give["gps"], give["place"], give["also"], give.get("zone", "default"))
+                    node.localConfig.lora.region = wanted
+                    write(node, changed, ["position", "device", "lora"], self.setup.me(), name)
+                    time.sleep(2)
+                elif change and not right:
                     node.beginSettingsTransaction()
                     if name:
                         node.setOwner(name)
@@ -287,12 +336,87 @@ class Flasher:
                     time.sleep(2)
                 elif not right:
                     raise OSError("the settings were not kept")
+                if give and not change:
+                    self.setup.keep_zone(user["id"], give.get("zone") or "default", node.localConfig.device.tzdef)
+                if give and give["names"] and not change:
+                    self.setup.wait_for(people=[card(iface.myInfo.my_node_num, user)])
                 return user["id"], user["longName"]
             finally:
                 Thread(target=self.radio.quiet_close, args=(iface,), daemon=True).start()
                 time.sleep(1)
+
+        def allow(port, change):
+            """Afterward, because a new radio only makes its own keys once it has a region."""
+            iface = SerialInterface(port, timeout=30)
+            try:
+                key = b64decode(self.setup.me()["key"])
+                if put_key(iface.localNode, key):
+                    if not change:
+                        raise OSError("the key was not kept")
+                    write(iface.localNode, configs=["security"], person=self.setup.me())
+                    time.sleep(1)
+                    iface.localNode.reboot(2)          # Reading it back before a restart would only show what was sent
+                    time.sleep(10)
+                elif not change:
+                    self.setup.allowed(iface)
+            finally:
+                Thread(target=self.radio.quiet_close, args=(iface,), daemon=True).start()
+                time.sleep(1)
         self.tries(lambda port: look(port, True))
-        return self.tries(lambda port: look(port, False))
+        ready = self.tries(lambda port: look(port, False))
+        if give and give.get("manage"):
+            self.step("Letting the kit manage it")
+            try:
+                self.tries(lambda port: allow(port, True))
+                self.tries(lambda port: allow(port, False))
+                self.more = " This kit can manage it by radio."
+            except ValueError:                         # The radio itself is fine
+                self.more = " It does not let the kit manage it yet. Plug it in again and allow that under “Manage radios from the kit”."
+        return ready
+
+    def set_up_repeater(self, region, name, secret):
+        """A repeater is set up with typed commands. Nothing it answers is logged, because it repeats the password."""
+        from serial import Serial
+        _, _, mhz, khz, spread, rate, path = region
+
+        def talk(port, change):
+            with Serial(port, 115200, timeout=.2, write_timeout=5) as line:
+                def ask(command, answers=True):
+                    line.write(command.encode() + b"\r")
+                    end, heard = time.monotonic() + 6, b""
+                    while answers and time.monotonic() < end:
+                        heard += line.read(256)
+                        found = re.search(rb"  -> ([^\r\n]*)\r?\n", heard)
+                        if found:
+                            return found[1].decode(errors="replace").removeprefix("> ").strip()
+                    if answers:
+                        raise OSError("the repeater did not answer")
+
+                def tell(command, wanted="OK"):
+                    if not ask(command).startswith(wanted):
+                        raise OSError("a setting was refused")
+                line.write(b"\r")                       # Ends anything half typed
+                time.sleep(.5)
+                line.reset_input_buffer()
+                if change:
+                    if name:
+                        tell(f"set name {name}")
+                    if path:
+                        tell(f"set path.hash.mode {path}")
+                    if ask(f"password {secret}") != f"password now: {secret}":
+                        raise OSError("the password was refused")
+                    tell(f"set radio {mhz},{khz},{spread},{rate}")
+                    ask("reboot", False)
+                    time.sleep(1)
+                    return None
+                have = [float(x) for x in ask("get radio").split(",")]
+                shown = ask("get name")
+                if len(have) != 4 or abs(have[0] - mhz) > .002 or abs(have[1] - khz) > .1 or have[2] != spread or have[3] != rate or name and shown != name:
+                    raise OSError("the settings were not kept")
+                ask(f"time {int(time.time())}")
+                return "core:" + ask("get public.key").lower()[:12], shown
+        self.tries(lambda port: talk(port, True))
+        return self.tries(lambda port: talk(port, False))
 
     def set_up_core(self, region, name):
         from meshcore import EventType, MeshCore
@@ -324,4 +448,4 @@ def contents(data):
     if not program[:0x40000].strip(b"\xff"):
         return "Blank"
     core, tastic = program.count(b"meshcore"), program.count(b"meshtastic")
-    return "Other firmware" if core == tastic else "Meshtastic" if tastic > core else "MeshCore"
+    return "Other firmware" if core == tastic else "Meshtastic" if tastic > core else "MeshCore repeater" if b"Repeater ID: " in program else "MeshCore"

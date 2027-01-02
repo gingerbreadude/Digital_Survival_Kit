@@ -58,7 +58,7 @@ After reboot, from the bootstrap directory:
 sudo bash scripts/90-verify.sh
 ```
 
-For additional read-only checks, run `python3 tests/service-checks.py` from the project root. Adding `--admin-user operator` checks authenticated pages and requests the password from the terminal. Reports may contain local device information; review them before sharing.
+For additional read-only checks, run `python3 tests/service-checks.py` from the project root. Adding `--admin-user operator` checks authenticated pages and requests the password from the terminal. That option works only before you install the Messages add-on, which replaces the browser's password prompt with its own sign-in page. Reports may contain local device information; review them before sharing.
 
 If installation fails, preserve the error output. An interrupted run on the approved media can resume using its protected progress marker. Do not remove guards to install over an unrelated kit. Dependency packages and some Python dependencies are resolved at install time; installed versions are recorded in `/var/lib/survival-kit-bootstrap/`. This is not a completely locked operating-system image.
 
@@ -69,6 +69,7 @@ Install the [Messages add-on](../software/lora-messages/README.md) after the ste
 It is also worth installing without a LoRa radio. It adds:
 
 - a homepage and administration page grouped by task, and the full kit guide with a part for everyone and a part for admins
+- accounts with permissions, a new radio page, backups, uploads, TV, low power mode, and a clock that other devices can follow
 - a choice for each network the kit joins: serve the kit's pages there, or only use the connection
 - Quick connect codes to print, and HTTPS with the kit's own certificate or yours
 - a fix for the **Downloads** page. In the base software, that page misses two files, so it cannot show progress

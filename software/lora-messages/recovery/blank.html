@@ -1,0 +1,41 @@
+<h1>Rebuild the survival kit</h1>
+<p>For a new or empty Raspberry Pi. Made on @MADE@. Everything here works without internet. Allow about an hour, and more if maps and videos are included.</p>
+<table><tr><td><code>1-write-the-drive</code></td><td>For a Raspberry Pi with an empty drive or card: the system, and the program that writes it.</td></tr>
+<tr><td><code>2-install</code></td><td>The offline installer: system packages and the kit’s own programs. No passwords, keys or messages are in it.</td></tr>
+<tr><td><code>3-your-settings</code></td><td>For your configuration backup: messages, channels, codes, sign-ins and networks. It is locked with the password you chose.</td></tr>
+<tr><td><code>4-maps-videos-library</code></td><td>Only in a full backup: map areas, videos, library archives and shared files. The installer copies them by itself. They are <strong>not</strong> locked with a password.</td></tr></table>
+<p>Without folder 4, copy maps, videos and archives from another drive afterwards, or download them again.</p>
+
+<h2>What you need</h2>
+<ul><li>A Raspberry Pi 5, with its power supply, a screen, a keyboard and a mouse.</li><li>A drive or card of 32 GB or more. Maps and archives need much more room.</li><li>A computer that can write to that drive or card. Skip this if the Pi already starts Raspberry Pi OS 13 (trixie).</li><li>A USB stick or drive with this whole folder on it.</li><li>Your configuration backup and its password, if you have one.</li></ul>
+
+<h2>1. Write the drive</h2>
+<ol><li>Connect the empty drive or card to the computer.</li>
+<li>Open <code>1-write-the-drive</code> and start the program for your computer: <code>imager_2.1.0.exe</code> for Windows, <code>imager_2.1.0.dmg</code> for a Mac, or <code>imager_2.1.0_amd64.AppImage</code> for Linux.</li>
+<li>Choose Raspberry Pi 5. For the operating system, scroll to the end, select <strong>Use custom</strong>, and pick <code>@IMAGE@</code> from the same folder.</li>
+<li>Choose the drive. <strong>Everything on it is erased</strong>, so check its name and size twice.</li>
+<li>If the program offers to change settings such as the user name, skip that.</li>
+<li>Write it, and wait until it has been checked.</li></ol>
+
+<h2>2. Start the Pi</h2>
+<ol><li>Put the drive or card in the Pi. Connect the screen, keyboard and mouse, then the power.</li>
+<li>Answer its questions. For the user name, enter exactly <code>@USER@</code>. The kit’s programs need that name. Choose any password you like.</li>
+<li>Skip Wi-Fi and updates if there is no internet.</li></ol>
+<p class="note">If a drive on the Pi’s PCIe connector does not start, write a card first and start from that.</p>
+
+<h2>3. Install the kit</h2>
+<ol><li>If you have a configuration backup, put its <code>.gpg</code> file in the folder <code>3-your-settings</code>.</li>
+<li>Connect the USB stick to the Pi. Its folder opens on the screen.</li>
+<li>Open the folder <code>2-install</code>. In the menu, choose <strong>Tools</strong>, then <strong>Open Current Folder in Terminal</strong>.</li>
+<li>Type this and press Enter. It asks for the password you chose in step 2.<pre>sudo bash install.sh</pre></li>
+<li>It asks for your backup’s password, or for a new administration password if there is no backup.</li>
+<li>When it says DONE, restart the Pi:<pre>sudo reboot</pre></li></ol>
+<p>If it stops with a message, fix what it says and run the same command again. It carries on where it can.</p>
+<p>If the folder <code>2-install</code> is damaged or not complete and there is a folder <code>2-install.previous</code>, use that one in the same way.</p>
+
+<h2>4. Check it</h2>
+<ul><li>The kit’s home page opens on its screen by itself.</li><li>Other devices find it on its own Wi-Fi at <code>http://10.42.0.1</code>, or on your network at <code>http://@HOST@.local</code>.</li>
+<li>Connect the LoRa radios, the SDR and the GPS. Then look at <strong>Kit Health</strong>.</li>
+<li>To put a new Wi-Fi code on the quick start page, run <code>sudo kit-refresh-guest-guide</code> at the kit.</li>
+<li>With internet, open <strong>Backup, updates &amp; power</strong> and install the waiting updates. The system here is from June 2026.</li></ul>
+

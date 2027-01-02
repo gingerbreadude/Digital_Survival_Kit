@@ -1,0 +1,7 @@
+[Unit]
+Description=Survival Kit fan and pin choice
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-pins set
+TimeoutStartSec=90

@@ -34,6 +34,7 @@ def hand(request, path, start, sorry):
         log.warning("%s %s", sorry, done.stderr.strip()[:200])
         raise ValueError(sorry + " Nothing was changed.")
 HOTSPOTS = ("10.42.0.0/16", "192.168.42.0/24")      # NetworkManager's own choice, and the one the installer sets up
+HOTSPOT = "192.168.42.1" if os.path.exists("/etc/survival-kit/hotspot-dns.conf") else "10.42.0.1"
 
 
 class Network:
@@ -103,6 +104,12 @@ class Network:
             raise ValueError("Unknown action.")
         hand(request, REQUEST, START, "The kit could not change its network rules.")
 
+    def link(self, key, on):
+        """Lets linked kits find this one on a network, or not. Its pages stay as they are there."""
+        if key not in {n["id"] for n in self.state()["networks"]}:
+            raise ValueError("The kit is not on that network any more.")
+        hand({"action": "kits", "id": key, "on": bool(on)}, REQUEST, START, "The kit could not change its network rules.")
+
     def connect(self):
         """What a phone needs to join the kit: its Wi-Fi, then its address."""
         answer = REQUEST.with_name("wifi.json")
@@ -161,9 +168,14 @@ class Https:
 
     def choose(self, wanted):
         action = wanted.get("action")
-        if action not in ("own", "given", "off", "name", "upload", "renew"):
+        if action not in ("own", "given", "off", "name", "upload", "renew", "links"):
             raise ValueError("Unknown action.")
         request = {"action": action}
+        if action == "links":
+            rules = wanted.get("rules")
+            if not isinstance(rules, dict):
+                raise ValueError("Unknown choice.")
+            request["rules"] = {k: rules[k] for k in ("plain", "private", "warn", "hotspot") if isinstance(rules.get(k), (str, bool))}
         if action == "name":
             request["name"] = str(wanted.get("name", "")).strip().lower()[:200]
         elif action == "upload":

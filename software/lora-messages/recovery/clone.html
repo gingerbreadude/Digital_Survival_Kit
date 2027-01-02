@@ -1,0 +1,9 @@
+<h1>A copy of this kit</h1>
+<p>For a drive that the kit made under <strong>Clone this kit</strong>. It starts in a Raspberry Pi 5 and is the same kit: settings, messages, passwords, maps and videos.</p>
+<ol><li>Shut the Pi down and unplug it.</li><li>Put the drive in its place, or connect it by USB, and turn the Pi on.</li><li>Look at Kit Health when it has started.</li></ol>
+<p class="note">The drive is <strong>not locked</strong>. Anyone who holds it can read every message, key and password on it. Store it like the kit itself.</p>
+<p>Do not run the copy and the original on the same network at the same time. They have the same name, the same Wi-Fi and the same keys, and other devices would mix them up.</p>
+<p>If the Pi does not start from a USB drive, open a terminal on it, run <code>sudo raspi-config</code>, and choose the start order under Advanced Options.</p>
+<h2>Try it on this kit</h2>
+<p>If this Pi starts from USB first, shut it down, connect the copy by USB, and turn it on. It runs from the USB drive and leaves its own drive alone. To go back, shut down, unplug the USB drive, and turn it on again. To see which drive it runs from, type <code>findmnt /</code> in a terminal: <code>/dev/sd…</code> is the USB drive, and <code>/dev/nvme…</code> the one inside.</p>
+<p>Messages and changes made while it runs from one drive are not on the other.</p>

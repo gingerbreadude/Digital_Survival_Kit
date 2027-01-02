@@ -24,8 +24,11 @@ Everything below works from a browser on the kit's own Wi-Fi, without internet o
 | **Set up a blank radio** (add-on) | Install Meshtastic or MeshCore on a Heltec V4, and hand out the phone apps, all offline |
 | **Get alerts** (add-on) | Popups and sound on the kit's screen, and alerts on phones |
 | **Stay in touch on every page** (add-on) | Read and answer messages, and keep listening to the radio, while you use other pages |
-| **Share the kit safely** (add-on) | Choose which networks can open the kit, print Quick connect codes, and turn on HTTPS |
-| **Listen to LoRa with the SDR** (add-on) | Read Meshtastic or MeshCore with the RTL-SDR receiver when no LoRa radio is connected |
+| **Share the kit safely** (add-on) | Accounts with permissions, a choice of which networks can open the kit, Quick connect codes, and HTTPS |
+| **Keep the time** (add-on) | Full-screen clock, an admin's choice of clock source, and time for other devices over NTP |
+| **Watch and hand out files** (add-on) | TV from an HDHomeRun tuner or a channel list, and uploads of videos, maps, archives, and files |
+| **Look after the kit** (add-on) | Backups, updates, clones, low power mode, fan and battery pins, and color themes |
+| **Listen to LoRa with the SDR** (add-on) | Read Meshtastic or MeshCore with the RTL-SDR receiver, with a live waterfall |
 
 **Do not rely on radio messages in an emergency.** LoRa delivery is never guaranteed.
 
@@ -37,7 +40,7 @@ Everything below works from a browser on the kit's own Wi-Fi, without internet o
 - `inventory/parts-inventory.xlsx`: Parts inventory and estimated build costs. Individual prices are blank, and the totals reflect my original planning estimates rather than verified receipts or current prices.
 - `photos/`: Photographs of the build and screenshots of the software interface. Some were taken at different stages of assembly.
 - `docs/`: Additional fabrication notes, documentation, and known limitations.
-- `software/lora-messages/`: Optional [Messages add-on](software/lora-messages/README.md). It also brings the new homepage, administration pages, and kit guide.
+- `software/lora-messages/`: Optional [Messages add-on](software/lora-messages/README.md). It also brings accounts, backups, TV, a new radio page, the homepage, administration pages, and kit guide.
 - `software/sdr-lora/`: Optional [SDR listening add-on](software/sdr-lora/README.md), for receiving LoRa messages with the RTL-SDR.
 - `software/bootstrap/`: Checksummed installer source, required notices, pinned map-tool runtime source, and the tested ARM64 map-tool build.
 
@@ -71,6 +74,7 @@ Saved-file playback has been tested; online YouTube downloading has not been val
 - [Messages add-on](software/lora-messages/README.md)
 - [SDR listening add-on](software/sdr-lora/README.md)
 - [Validation report](docs/validation-status.md)
+- [Plans for tests on real hardware](docs/validation/index.html)
 
 ## Building the enclosure
 

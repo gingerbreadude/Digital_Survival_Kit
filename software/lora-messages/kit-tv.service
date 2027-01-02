@@ -1,0 +1,37 @@
+[Unit]
+Description=Survival Kit TV (HDHomeRun and M3U channels)
+After=network.target avahi-daemon.service
+
+[Service]
+User=kit-tv
+Group=www-data
+StateDirectory=kit-tv
+StateDirectoryMode=0700
+RuntimeDirectory=kit-tv
+RuntimeDirectoryMode=0755
+UMask=0022
+ExecStart=/opt/kit-mesh/venv/bin/python -B /opt/kit-mesh/kit_tv.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+Nice=5
+CPUWeight=50
+MemoryMax=1500M
+TasksMax=200
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+InaccessiblePaths=-/srv -/var/lib/kit-mesh -/var/lib/kit-care
+
+[Install]
+WantedBy=multi-user.target

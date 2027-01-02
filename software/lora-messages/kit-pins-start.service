@@ -1,0 +1,11 @@
+[Unit]
+Description=Survival Kit pins after a start
+After=kit-fan.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-pins start
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

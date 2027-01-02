@@ -71,3 +71,31 @@ Renaming a radio from the management page was checked with a simulated radio onl
 - radios other than the Heltec V4, and regions other than the United States
 
 Two radios on one unpowered USB hub did not work reliably on the builder's kit. Use a powered hub, or connect one of them over Wi-Fi.
+
+## Remote radio settings, clock, audit log, and recovery — 2027-01-02
+
+**On the builder's kit, with real hardware:** changing the location interval of a second Heltec V4 over LoRa, the live LoRa waterfall with an RTL-SDR, the clock page, and time for other devices over NTP.
+
+**With simulated radios, temporary databases, and made-up drives:**
+
+- restores and backups that are cut off, damaged notes about a restore, going back to the data from before, services that do not start again, and services that were off and must stay off
+- missing, damaged, and replaced parts of the offline installer
+- equal packet numbers from two radios, several people who search Wikipedia at once, and important messages across a restart, a lost confirmation, a missing radio, a full queue, and a clock that jumps
+- going back to the data from before, cut off at every step; a service that stops some time after a restore; damaged databases in a backup; damaged, empty, and cut-short lists of checksums; a drive that goes away during a full backup, or is replaced by another one
+- a check of the offline installer that is cut off
+- up to four linked kits with equal packet numbers, equal words from different people, two people with the same name, unknown senders, radios whose clock was never set, a replaced radio, a long absence, a copied kit, records of older versions, and kits with the two versions before this one
+- that linked kits become quiet after an exchange, send nothing by radio because of it, ring once for one message, and keep their databases small
+- the search in Kit Administration, with 167 checks of what it finds and in which order
+- who can open the audit log, what it never records, its filters and limits, and its spreadsheet file
+- files from people without an admin account: who may send them, which kinds, how large, and the check by an admin
+- every administration address with every kind of account
+
+**For this repository:** the installer was run on a copy of the bootstrap's files, and over the version published before. Each time it was installed again over itself and then removed. The same automatic checks ran on this copy.
+
+**Not tested:** a complete installation on a freshly installed kit, a power cut during a real restore, restoring from a real backup drive, cloning to a real drive, and moving several real radios to another LoRa speed together.
+
+**From reading source code only:** how MeshCore builds a channel message, and that an ESP32 radio whose clock was never set starts at the same date after each restart.
+
+## Plans for tests on real hardware — 2027-01-02
+
+[Validation plans](validation/index.html) describe recovery on real hardware, tests with several radios and kits, and endurance and power. They are plans: **none of their tests has been done yet**, and nothing in them counts as evidence until its line in the worksheet has a date, a name, and a result. To change them, edit `validation/plans.py` and run `build.py`.

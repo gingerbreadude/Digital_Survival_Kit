@@ -1,0 +1,18 @@
+<h1>Move the kit to a new drive</h1>
+<p>For a full backup, made on @MADE@. It holds everything: the system, the kit’s programs, your settings, and all maps, videos, archives and shared files.</p>
+<p class="note">Only your settings are locked with your password. Anyone who has this folder can open the maps, videos and shared files.</p>
+<h2>A new or larger drive</h2>
+<ol><li>Shut the kit down in Kit Administration, under Backup, updates &amp; power. Unplug it.</li>
+<li>Take the old drive out, and keep it unchanged until the new one works.</li>
+<li>Open <code>START-HERE.html</code>, in this same folder, and follow all its steps with the new drive. Your settings, maps, videos and archives are put back by the installer.</li>
+<li>If this folder is on a network share, copy all of it to a USB drive first. The drive must be formatted as exFAT, because some files are over 4 GB.</li></ol>
+<p>Copying the maps and archives back can take hours. Use steady power.</p>
+<h2>Only maps, videos or archives are gone</h2>
+<p>If the kit itself still works, connect the drive to it, open this folder in a terminal, and run:</p>
+<pre>sudo kit-care content 4-maps-videos-library</pre>
+<p>It copies what is missing or different, and checks each file.</p>
+<h2>Only the settings are gone</h2>
+<p>Open <code>READ-ME.html</code> in the folder <code>3-your-settings</code>.</p>
+<h2>Making this backup again</h2>
+<p>Choose the same place. The kit reads every file that is already there and checks it. Files that did not change are not copied again, and damaged ones are replaced. If the kit says that copies were damaged, the drive may be failing, so make a second backup on another one. If making the backup is cut off, start it again: it goes on where it stopped.</p>
+<p>If there is room, files that changed or were deleted since the last time move to <code>4-maps-videos-library/earlier-versions</code>. So the last complete backup can still be used when a new one is cut off. <code>sudo kit-care content</code> then uses that one, and says so. The installer from before is in <code>2-install.previous</code> until the new one is checked and a later backup replaces it.</p>

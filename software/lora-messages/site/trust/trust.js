@@ -3,7 +3,7 @@
   let info = {kind: "off"};
   try { const response = await fetch("/trust/info.json", {cache: "no-store"}); if (response.ok) info = await response.json(); } catch {}
   $("trust-now").textContent = info.kind === "own" ? "The kit uses a certificate it made itself, so it works without internet. Browsers warn about it until you install it once."
-    : info.kind === "given" ? "Nothing to install. Your device already trusts the kit at its secure address." : "The kit’s secure address is turned off. The normal address works.";
+    : info.kind === "given" ? "Nothing to install. Your device already trusts the kit at its secure address." : "HTTPS is turned off on this kit, so links to it are not encrypted.";
   $("trust-own").hidden = info.kind !== "own";
   $("trust-print").textContent = info.print || "";
   const host = info.kind === "own" && (info.names.includes(location.hostname) || /^[\d.]+$/.test(location.hostname)) ? location.hostname : info.host;
