@@ -24,10 +24,12 @@ Everything below works from a browser on the kit's own Wi-Fi, without internet o
 | **Set up a blank radio** (add-on) | Install Meshtastic or MeshCore on a Heltec V4, and hand out the phone apps, all offline |
 | **Get alerts** (add-on) | Popups and sound on the kit's screen, and alerts on phones |
 | **Stay in touch on every page** (add-on) | Read and answer messages, and keep listening to the radio, while you use other pages |
-| **Share the kit safely** (add-on) | Accounts with permissions, a choice of which networks can open the kit, Quick connect codes, and HTTPS |
+| **Manage other radios** (add-on) | Change the settings of other Meshtastic radios over LoRa. Off for each radio until you allow it |
+| **Share the kit safely** (add-on) | Accounts with permissions, an audit log of who changed what, a choice of which networks can open the kit, Quick connect codes, and HTTPS |
 | **Keep the time** (add-on) | Full-screen clock, an admin's choice of clock source, and time for other devices over NTP |
 | **Watch and hand out files** (add-on) | TV from an HDHomeRun tuner or a channel list, and uploads of videos, maps, archives, and files |
-| **Look after the kit** (add-on) | Backups, updates, clones, low power mode, fan and battery pins, and color themes |
+| **Link kits together** (add-on, experimental) | Share messages, the board, places, and files between kits on one network |
+| **Look after the kit** (add-on) | Backups, restore, updates, clones, low power mode, fan and battery pins, and color themes |
 | **Listen to LoRa with the SDR** (add-on) | Read Meshtastic or MeshCore with the RTL-SDR receiver, with a live waterfall |
 
 **Do not rely on radio messages in an emergency.** LoRa delivery is never guaranteed.
@@ -55,12 +57,22 @@ See [software setup](docs/software-setup.md) and [validation status](docs/valida
 | ![Dashboard home screen](photos/screenshots/dashboard-home.jpg) | ![Offline video-library interface](photos/screenshots/offline-video-library.jpg) | ![Clock and time-source interface](photos/screenshots/clock-and-time-sources.jpg) |
 | Home screen with links to kit services. | Saved-video list with topic and search filters. | Clock, timers, and GNSS/PPS source status at capture time. |
 
-With the Messages add-on (made-up radios and messages):
+With the Messages add-on (made-up people, radios, places, and signals):
 
-| Homepage | Messages | Administration |
+| Homepage | Messages | People on the map |
 | --- | --- | --- |
-| ![Homepage with maps, messages, radio, and library links](photos/screenshots/homepage-with-messages.jpg) | ![Messages page with a private channel](photos/screenshots/lora-messages.jpg) | ![Kit Administration with grouped settings](photos/screenshots/kit-administration.jpg) |
-| Grouped by what you want to do. | Private and public channels, and radios nearby. | Every setting in one place, with a search. |
+| ![Homepage with maps, messages, radio, and library links](photos/screenshots/homepage-with-messages.jpg) | ![Messages page with a private channel](photos/screenshots/lora-messages.jpg) | ![Offline map with four radios and a trail](photos/screenshots/people-on-the-map.jpg) |
+| Grouped by what you want to do. | Private and public channels, the kit bot, and radios nearby. | Radios that share their location, with trails. |
+
+| Radio | Clock and timers | Administration |
+| --- | --- | --- |
+| ![Radio page with a waterfall](photos/screenshots/radio-waterfall.jpg) | ![Clock with a dial, time zone, stopwatch, and countdown](photos/screenshots/clock-and-timers.jpg) | ![Kit Administration with grouped settings and a status line](photos/screenshots/kit-administration.jpg) |
+| Stations, waterfall, scanner, and recordings. | Set by GPS, with a full-screen view. | Every setting in one place, with a search. |
+
+| Backup and recovery | Audit log |
+| --- | --- |
+| ![Backup page with the kinds of backup and the last dates](photos/screenshots/backup-and-recovery.jpg) | ![Audit log with filters, counts, and a daily chart](photos/screenshots/audit-log.jpg) |
+| Settings, a full backup, an offline installer, or a clone. | Who changed what, and who signed in. |
 
 Saved-file playback has been tested; online YouTube downloading has not been validated for this release. See [validation status](docs/validation-status.md) for the test scope and limitations.
 

@@ -7,7 +7,7 @@ Adds a **Messages** page to the Survival Kit website, so anyone on the kit's net
 - Public and private channels, and encrypted direct messages
 - Access codes: one for everything, plus one for each private channel. The kit's own screen never needs a code
 - QR codes that add a private channel to the phone app
-- A small bot that answers `help`, `wiki <topic>`, `board`, `ping` and, if you allow it, `where`. It ignores the public channel unless you allow it
+- A small bot that answers `?` (its list of commands), `wiki <topic>`, `more`, `board`, `ping` and, if you allow it, `where`. Its talk has a list of its own, so it does not hide messages from people. It ignores the public channel unless you allow it
 - Popups with sound on the kit's screen, alerts in the browser, and phone alerts through [ntfy](https://ntfy.sh/)
 - Messages and the radio stay at hand on every page, so you can answer or keep listening while you read a map
 - The message board for the kit's Wi-Fi is part of the same page. Admins can pin posts
